@@ -1,18 +1,17 @@
 {
-  "versionName": "1.11.1",
-  "versionCode": 18,
-  "title": "随行公交 1.11.1 更新",
+  "versionName": "1.12.0",
+  "versionCode": 19,
+  "title": "随行公交 1.12.0 更新",
   "changelog": [
-    "修复附近站点命中非默认侧站台时总是显示“本站台暂无线路”的问题。",
-    "站点详情页补全同站全部站台及双向途经线路，并优先展示当前最近站台。",
-    "单侧站台确实无途经线路时仍保留“查看全部站台和线路”入口。",
-    "优化 Android 高德地图渲染通道，改用 TextureMapView 避免触发 VirtualDisplay 离屏合成。",
-    "关闭 2D 公交地图不需要的 3D 建筑、室内图与底图 POI 点击，改善市区建筑密集区域拖动卡顿。",
-    "节流地图拖动视角回调并复用标注图标与路线坐标，减少刷新时的主线程开销。"
+    "优化乘车自动识别算法，适配真实公交坐标分批跳变与上报滞后，并过滤后方尾随车辆避免误判。",
+    "进入线路页自动静默识别当前乘车，识别或手动指定后在地图与站点图上切换为专属乘车图标。",
+    "支持在站点图左侧长按公交车或在提醒面板中手动选择当前乘坐车辆，选定后停止自动识别并可直接点站开启下车提醒。",
+    "已设置等车或下车提醒的站台在站名后显示对应的铃铛标识，与“离我最近”标签并排展示且不重叠。",
+    "增强 Android 后台保活与断网容错，并在长按铃铛的诊断菜单中新增无限制后台运行权限状态与快捷跳转。"
   ],
   "forceUpdate": false,
-  "commit": "64a54a6d721e4fdc171d77d84f897546687cca50",
-  "size": 76305808,
-  "sha256": "20085e12042ab49ca60e7d374e1366806c376f7b057715a4f6083f76ea524903",
-  "signature": "pA+mwG4pn8bF0XDkBJOoYLe/oUv5VbkZikiU7ttHPU2NJTbdsuosMA1zEHczlSxRXqaEjHLwgzl7OdVtCARl01D+LK4PrJ/ayCdEM+KiNtge0jz3doznpA802CWYXJK7puY+WwqCeIUV4ng7KCW8WbL3oVp8h+bKSKFOXfGkR6CtC2gfGW7k1meBXH1+BG6L/LHL+64U3OxnHNvbjB+kbW8JuTMDofyNcOrzDlDH8blJ3YB77YUvEdnqhkPPpLTnyA9EbqOwnvaHLPJjkb9R70eQLmRfIgZVUWl0wglTakqYVNEDDTbdJG0Vb6ozcqMJNtv971a19TsPQnKJt86MKQ=="
+  "commit": "e86d29cec6bd315b0cd8a945a070798a63b607d0",
+  "size": 76371504,
+  "sha256": "3adc9b56c71a5117f51b84a492ec9b82f8b098c58ca94afdd0026fbe5e1af50c",
+  "signature": "l/y28vok16tCHrzfcRDc6s5jsgtL7F9nwyT54tUmQFSy9Z73jjjLGnBdqBFuGSjoUlI3SPHaoZ8RfoO6jR2dJBQBCurvPyj2BJoIPzGk8EoXldH0YJB5v9zHE9PtdF6mi3ReyT6T2J98yMYcXgHSGEynsU3yFzsN6UPV0F52JoNNj7a5gMsS75TUOBFq9mpfe31Pq9rriW491n4Nl4XgdTidbuaNMHEkvM0whcf/d9KkFQAug+CcxA7KL6rHKc/elxZ2OQOA+46qHOoRo4WfPt9/wxhldQiVRMvU630HDeTSIAqk7H3dKop8BvaC+CmvbROZoh9g3jNXMmalqhUJgA=="
 }
