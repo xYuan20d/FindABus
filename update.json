@@ -1,15 +1,18 @@
 {
-  "versionName": "1.11.0",
-  "versionCode": 17,
-  "title": "随行公交有新版本",
+  "versionName": "1.11.1",
+  "versionCode": 18,
+  "title": "随行公交 1.11.1 更新",
   "changelog": [
-    "打开应用时自动检查新版本，可直接查看更新内容并下载。",
-    "选择不再显示后，仍可从首页右上角重新打开本次更新。",
-    "安装前校验文件完整性、应用签名和版本。"
+    "修复附近站点命中非默认侧站台时总是显示“本站台暂无线路”的问题。",
+    "站点详情页补全同站全部站台及双向途经线路，并优先展示当前最近站台。",
+    "单侧站台确实无途经线路时仍保留“查看全部站台和线路”入口。",
+    "优化 Android 高德地图渲染通道，改用 TextureMapView 避免触发 VirtualDisplay 离屏合成。",
+    "关闭 2D 公交地图不需要的 3D 建筑、室内图与底图 POI 点击，改善市区建筑密集区域拖动卡顿。",
+    "节流地图拖动视角回调并复用标注图标与路线坐标，减少刷新时的主线程开销。"
   ],
   "forceUpdate": false,
-  "commit": "170f7c941197888107d001292416a311b3daa5fa",
+  "commit": "64a54a6d721e4fdc171d77d84f897546687cca50",
   "size": 76305808,
-  "sha256": "2c6d69656d9efd795c5c36cc959244a706346b020af473e671bbdb90730b7efa",
-  "signature": "NAx3B2iB86eBOkQKObZ+jfEcEnGAg+jQ+pfh9pqPtWWucf1KSdEwR860892bncY+pt/x6ZddbBHhTARnz5aYQ8/zJQJ0UavD9ah1TnCFWffVHnxYPkdUVhPZ6hyOMyDtkY9nF9el7GY42f8WfyZYorwDRzQgZtRpW51eQLqU3ZoROzldSNXHefu2enaSQuTFb8ShkLwxxqg7BxBrMR4DnJT693k1CSwKldJXbvx1KfrVUUK8JTtcnaSSXhNR9z778+a1xGqILiD8VvujUQLomrpv7E44U/FEbCiQ+kTwxDF6tqI6pKYtPdsFp0oKrSWhPfjsN2hGCYaT+xXLFHpt5g=="
+  "sha256": "20085e12042ab49ca60e7d374e1366806c376f7b057715a4f6083f76ea524903",
+  "signature": "pA+mwG4pn8bF0XDkBJOoYLe/oUv5VbkZikiU7ttHPU2NJTbdsuosMA1zEHczlSxRXqaEjHLwgzl7OdVtCARl01D+LK4PrJ/ayCdEM+KiNtge0jz3doznpA802CWYXJK7puY+WwqCeIUV4ng7KCW8WbL3oVp8h+bKSKFOXfGkR6CtC2gfGW7k1meBXH1+BG6L/LHL+64U3OxnHNvbjB+kbW8JuTMDofyNcOrzDlDH8blJ3YB77YUvEdnqhkPPpLTnyA9EbqOwnvaHLPJjkb9R70eQLmRfIgZVUWl0wglTakqYVNEDDTbdJG0Vb6ozcqMJNtv971a19TsPQnKJt86MKQ=="
 }
