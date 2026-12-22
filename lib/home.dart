@@ -252,7 +252,11 @@ class _HomeState extends State<Home>
 
   void fetchStation(NearbyStop entry) {
     model.selectStop(entry);
-    final future = model.api.station(model.city.id, entry.stop.id);
+    final future = model.api.station(
+      model.city.id,
+      entry.stop.id,
+      platformId: entry.stop.platformId,
+    );
     // A user may leave the tab before the FutureBuilder attaches.
     future.ignore();
     setState(() => platforms = future);
@@ -492,11 +496,26 @@ class _HomeState extends State<Home>
               final stops = snap.requireData;
               final platform =
                   stops
-                      .where((p) => p.stop.platformId == picked.stop.platformId)
+                      .where(
+                        (p) =>
+                            p.stop.platformId == picked.stop.platformId &&
+                            p.services.isNotEmpty,
+                      )
                       .firstOrNull ??
+                  stops.where((p) => p.services.isNotEmpty).firstOrNull ??
                   stops.firstOrNull;
               if (platform == null || platform.services.isEmpty) {
-                return const Message('本站台暂无线路');
+                return Column(
+                  children: [
+                    const Message('本站台暂无线路'),
+                    if (stops.length > 1)
+                      TextButton.icon(
+                        onPressed: () => openStation(picked.stop),
+                        icon: const Icon(Icons.signpost_outlined),
+                        label: const Text('查看全部站台和线路'),
+                      ),
+                  ],
+                );
               }
               return Column(
                 children: [

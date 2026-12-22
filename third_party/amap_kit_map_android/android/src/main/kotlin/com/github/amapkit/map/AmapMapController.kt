@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.location.Location
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
@@ -15,7 +16,7 @@ import com.amap.api.maps.AMap
 import com.amap.api.maps.AMap.OnMapLoadedListener
 import com.amap.api.maps.AMapOptions
 import com.amap.api.maps.CameraUpdate
-import com.amap.api.maps.MapView
+import com.amap.api.maps.TextureMapView
 import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.CustomMapStyleOptions
 import com.amap.api.maps.model.LatLng
@@ -43,7 +44,7 @@ class AmapMapController(
     options: AMapOptions
 ) : PlatformView, DefaultLifecycleObserver, MapsApi, OnMapLoadedListener,
     AMapOptionsSink, AmapMapListener, OnSaveInstanceStateListener, AMap.OnMyLocationChangeListener {
-    private val mapView = MapView(context, options)
+    private val mapView = TextureMapView(context, options)
     private val map = mapView.map
     private val myLocationStyleController = MyLocationStyleController<MyLocationStyle>(
         { map.myLocationStyle = it },
@@ -79,11 +80,17 @@ class AmapMapController(
 
     private var disposed = false
     private var mapLoaded = false
+    private var buildingsEnabled = false
+    private var touchPoiEnabled = false
+    private var lastCameraMoveDispatchMs = 0L
     private var mapReadyCallback: ((Result<Unit>) -> Unit)? = null
 
     // The SDK reapplies AMapOptions when the map surface is created.
     private fun configureControls() {
         if (disposed) return
+        map.showBuildings(buildingsEnabled)
+        map.showIndoorMap(false)
+        map.isTouchPoiEnable = touchPoiEnabled
         map.uiSettings.apply {
             // The route sheet overlaps the bottom 28 dp at its rounded corners.
             setLogoBottomMargin((34 * density).toInt())
@@ -359,10 +366,12 @@ class AmapMapController(
     }
 
     override fun setTouchPoiEnabled(touchPoiEnabled: Boolean) {
+        this.touchPoiEnabled = touchPoiEnabled
         map.isTouchPoiEnable = touchPoiEnabled
     }
 
     override fun setBuildingsEnabled(buildingsEnabled: Boolean) {
+        this.buildingsEnabled = buildingsEnabled
         map.showBuildings(buildingsEnabled)
     }
 
@@ -436,10 +445,14 @@ class AmapMapController(
     }
 
     override fun onCameraChange(position: CameraPosition) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastCameraMoveDispatchMs < 120L) return
+        lastCameraMoveDispatchMs = now
         flutterApi.onCameraMove(Convert.cameraPositionToPigeon(position)) { }
     }
 
     override fun onCameraChangeFinish(position: CameraPosition) {
+        lastCameraMoveDispatchMs = SystemClock.uptimeMillis()
         clusterManagersController.onCameraIdle()
         flutterApi.onCameraMoveEnd(Convert.cameraPositionToPigeon(position)) { }
     }

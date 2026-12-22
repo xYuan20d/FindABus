@@ -16,9 +16,9 @@ class AmapBuilder : AMapOptionsSink {
     private var minZoomLevel = 3f
     private var maxZoomLevel = 20f
     private var latLngBounds: LatLngBounds? = null
-    private var trafficEnabled = true
-    private var touchPoiEnabled = true
-    private var buildingsEnabled = true
+    private var trafficEnabled = false
+    private var touchPoiEnabled = false
+    private var buildingsEnabled = false
     private var labelsEnabled = true
     private var compassEnabled = true
     private var scaleEnabled = false

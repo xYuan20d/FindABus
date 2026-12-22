@@ -50,7 +50,7 @@ Future<void> main() async {
 | nearby | /bus/stop!encryptedNearPhysicalStns.action | 按距离排序，保留同一站点最近站台 |
 | search | /bus/query!encryptedNSearch.action | 匹配线路及站点 |
 | moreLines | /bus/query!encryptedSearchMore.action | 分类搜索的方向列表 |
-| station | /bus/stop!encryptedPhyStnDetail.action | 站台、途经线路与上车站序 |
+| station | /bus/stop!encryptedPhyStnDetail.action | 站台、途经线路与上车站序；可指定站台编号或补全全部站台 |
 | route | /bus/line!lineRoute.action | 当前方向道路轨迹及坐标系 |
 | vehicles | /bus/line!busList.action | 含已过站车辆的全线位置及可用预测 |
 | detail | /bus/line!encNLineDetail.action | 方向、站序、首末班、票价、车辆、预测 |

@@ -97,11 +97,31 @@ Future<void> main() async {
     final stops = (await api.search('040', '天慧路总站')).stops;
     final platforms = await api.station('040', stops.first.id);
     check(
-      platforms.any((p) => p.services.any((s) => s.line.name == '78A')),
-      '未找到途经线路',
+      platforms.any((p) => p.services.any((s) => s.line.name == '78A')) &&
+          platforms.every((p) => p.services.isNotEmpty),
+      '未找到完整站台途经线路',
     );
     print(
-      '天慧路总站  ${platforms.length} 个站台，${platforms.first.services.length} 条途经线路',
+      '天慧路总站  ${platforms.length} 个站台，各 ${platforms.map((p) => p.services.length).join('/')} 条途经线路',
+    );
+    final tjStops = (await api.search('006', '易居庭苑')).stops;
+    final tjAll = await api.station('006', tjStops.first.id);
+    check(
+      tjAll.length >= 2 && tjAll.every((p) => p.services.isNotEmpty),
+      '天津易居庭苑双侧站台线路不完整',
+    );
+    final tjSecond = await api.station(
+      '006',
+      tjStops.first.id,
+      platformId: tjAll.last.stop.platformId,
+    );
+    check(
+      tjSecond.first.stop.platformId == tjAll.last.stop.platformId &&
+          tjSecond.first.services.isNotEmpty,
+      '天津易居庭苑指定站台查询失败',
+    );
+    print(
+      '天津 易居庭苑  ${tjAll.length} 个站台，各 ${tjAll.map((p) => p.services.length).join('/')} 条途经线路',
     );
   } finally {
     api.close();

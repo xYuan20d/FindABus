@@ -67,6 +67,8 @@ class AmapMapsFlutterAndroid extends AmapMapsFlutterPlatform {
   // Keep a collection of mapId to a map of TileOverlays.
   final Map<int, Map<TileOverlayId, TileOverlay>> _tileOverlays =
       <int, Map<TileOverlayId, TileOverlay>>{};
+  final Map<int, PlatformMapViewCreationParams> _creationParams =
+      <int, PlatformMapViewCreationParams>{};
 
   /// Returns the handler for [mapId], creating it if it doesn't already exist.
   @visibleForTesting
@@ -111,6 +113,7 @@ class AmapMapsFlutterAndroid extends AmapMapsFlutterPlatform {
     final MapsApi? hostApi = _hostMaps.remove(mapId);
     hostMapHandlers.remove(mapId)?.dispose();
     _tileOverlays.remove(mapId);
+    _creationParams.remove(mapId);
     if (hostApi != null) {
       unawaited(hostApi.disposeMap());
     }
@@ -137,41 +140,44 @@ class AmapMapsFlutterAndroid extends AmapMapsFlutterPlatform {
     AmapMapConfiguration mapConfiguration = const AmapMapConfiguration(),
     MapObjects mapObjects = const MapObjects(),
   }) {
-    final creationParams = PlatformMapViewCreationParams(
-      apiKey: widgetConfiguration.apiKey,
-      privacyStatement: _platformPrivacyStatementFromAmapPrivacyStatement(
-        widgetConfiguration.privacyStatement,
+    final creationParams = _creationParams.putIfAbsent(
+      creationId,
+      () => PlatformMapViewCreationParams(
+        apiKey: widgetConfiguration.apiKey,
+        privacyStatement: _platformPrivacyStatementFromAmapPrivacyStatement(
+          widgetConfiguration.privacyStatement,
+        ),
+        initialCameraPosition: _platformCameraPositionFromCameraPosition(
+          widgetConfiguration.initialCameraPosition,
+        ),
+        mapConfiguration: _platformMapConfigurationFromMapConfiguration(
+          mapConfiguration,
+        ),
+        initialCircles: mapObjects.circles
+            .map(_platformCircleFromCircle)
+            .toList(),
+        initialMarkers: mapObjects.markers
+            .map(_platformMarkerFromMarker)
+            .toList(),
+        initialPolygons: mapObjects.polygons
+            .map(_platformPolygonFromPolygon)
+            .toList(),
+        initialPolylines: mapObjects.polylines
+            .map(_platformPolylineFromPolyline)
+            .toList(),
+        initialClusterManagers: mapObjects.clusterManagers
+            .map(_platformClusterManagerFromClusterManager)
+            .toList(),
+        initialHeatmaps: mapObjects.heatmaps
+            .map(_platformHeatmapFromHeatmap)
+            .toList(),
+        initialTileOverlays: mapObjects.tileOverlays
+            .map(_platformTileOverlayFromTileOverlay)
+            .toList(),
+        initialGroundOverlays: mapObjects.groundOverlays
+            .map(_platformGroundOverlayFromGroundOverlay)
+            .toList(),
       ),
-      initialCameraPosition: _platformCameraPositionFromCameraPosition(
-        widgetConfiguration.initialCameraPosition,
-      ),
-      mapConfiguration: _platformMapConfigurationFromMapConfiguration(
-        mapConfiguration,
-      ),
-      initialCircles: mapObjects.circles
-          .map(_platformCircleFromCircle)
-          .toList(),
-      initialMarkers: mapObjects.markers
-          .map(_platformMarkerFromMarker)
-          .toList(),
-      initialPolygons: mapObjects.polygons
-          .map(_platformPolygonFromPolygon)
-          .toList(),
-      initialPolylines: mapObjects.polylines
-          .map(_platformPolylineFromPolyline)
-          .toList(),
-      initialClusterManagers: mapObjects.clusterManagers
-          .map(_platformClusterManagerFromClusterManager)
-          .toList(),
-      initialHeatmaps: mapObjects.heatmaps
-          .map(_platformHeatmapFromHeatmap)
-          .toList(),
-      initialTileOverlays: mapObjects.tileOverlays
-          .map(_platformTileOverlayFromTileOverlay)
-          .toList(),
-      initialGroundOverlays: mapObjects.groundOverlays
-          .map(_platformGroundOverlayFromGroundOverlay)
-          .toList(),
     );
 
     return AndroidView(
@@ -300,14 +306,24 @@ class AmapMapsFlutterAndroid extends AmapMapsFlutterPlatform {
   Future<void> updateGroundOverlays(
     GroundOverlayUpdates updates, {
     required int mapId,
-  }) {
+  }) async {
+    if (updates.objectsToAdd.isEmpty &&
+        updates.objectsToChange.isEmpty &&
+        updates.objectIdsToRemove.isEmpty) {
+      return;
+    }
     return _hostApi(mapId).updateGroundOverlays(
       _platformGroundOverlayUpdatesFromGroundOverlayUpdates(updates),
     );
   }
 
   @override
-  Future<void> updateHeatmaps(HeatmapUpdates updates, {required int mapId}) {
+  Future<void> updateHeatmaps(HeatmapUpdates updates, {required int mapId}) async {
+    if (updates.heatmapsToAdd.isEmpty &&
+        updates.heatmapsToChange.isEmpty &&
+        updates.heatmapIdsToRemove.isEmpty) {
+      return;
+    }
     return _hostApi(
       mapId,
     ).updateHeatmaps(_platformHeatmapUpdatesFromHeatmapUpdates(updates));
@@ -325,6 +341,11 @@ class AmapMapsFlutterAndroid extends AmapMapsFlutterPlatform {
         : <TileOverlay>{};
     final updates = TileOverlayUpdates.from(previousSet, newTileOverlays);
     _tileOverlays[mapId] = keyTileOverlayId(newTileOverlays);
+    if (updates.tileOverlaysToAdd.isEmpty &&
+        updates.tileOverlaysToChange.isEmpty &&
+        updates.tileOverlayIdsToRemove.isEmpty) {
+      return;
+    }
     return _hostApi(mapId).updateTileOverlays(
       _platformTileOverlayUpdatesFromTileOverlayUpdates(updates),
     );

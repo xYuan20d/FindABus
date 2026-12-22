@@ -544,6 +544,102 @@ void main() {
     expect(service.order, 1);
     expect(service.line.direction, 0);
   });
+  test('指定站台传递 physicalStId，失效时回退站点查询；全站台自动补全占位线路', () async {
+    final other = {
+      ...line,
+      'lineId': 'line-1',
+      'direction': 1,
+      'startSn': '乙',
+      'endSn': '甲',
+    };
+    final stub = {'lineId': '', 'lineNo': '', 'name': '78A'};
+    final seen = <String?>[];
+    final api = fake((r) async {
+      expect(r.url.path, '/bus/stop!encryptedPhyStnDetail.action');
+      final pid = r.url.queryParameters['physicalStId'];
+      seen.add(pid);
+      if (pid == 'stale') return reply({}, status: '10003');
+      if (pid == 'broken') return reply({}, status: '10003');
+      if (pid == 'p2') {
+        return reply({
+          'stationList': [
+            {
+              ...stop,
+              'physicalStId': 'p2',
+              'lines': [
+                {
+                  'line': other,
+                  'targetStation': {...stop, 'order': 8},
+                },
+              ],
+            },
+            {
+              ...stop,
+              'physicalStId': 'p1',
+              'lines': [
+                {'line': stub},
+              ],
+            },
+          ],
+        });
+      }
+      return reply({
+        'stationList': [
+          {
+            ...stop,
+            'physicalStId': 'p1',
+            'lines': [
+              {'line': line, 'targetStation': stop},
+            ],
+          },
+          {
+            ...stop,
+            'physicalStId': 'p2',
+            'lines': [
+              {'line': stub},
+            ],
+          },
+          {
+            ...stop,
+            'physicalStId': 'broken',
+            'lines': [
+              {'line': stub},
+            ],
+          },
+        ],
+      });
+    });
+    final targeted = await api.station('006', '001', platformId: 'p2');
+    expect(seen, ['p2']);
+    expect(targeted.first.stop.platformId, 'p2');
+    expect(targeted.first.services.single.line.id, 'line-1');
+    expect(targeted.first.services.single.order, 8);
+
+    seen.clear();
+    final fallback = await api.station('006', '001', platformId: 'stale');
+    expect(seen, ['stale', null]);
+    expect(fallback.first.services.single.line.id, 'line-0');
+
+    seen.clear();
+    final all = await api.station('006', '001');
+    expect(seen, [null, 'p2', 'broken']);
+    expect(all[0].services.single.line.id, 'line-0');
+    expect(all[1].services.single.line.id, 'line-1');
+    expect(all[2].services, isEmpty);
+    api.close();
+
+    var httpCalls = 0;
+    final failing = fake((r) async {
+      httpCalls++;
+      return http.Response('', 500);
+    });
+    await expectLater(
+      failing.station('006', '001', platformId: 'p2'),
+      throwsA(isA<BusException>()),
+    );
+    expect(httpCalls, 1);
+    failing.close();
+  });
   test('详情只取线路模块，过滤特殊站、隐藏车与其他站预测', () async {
     final api = fake((r) async {
       expect(r.url.path, '/bus/line!encNLineDetail.action');

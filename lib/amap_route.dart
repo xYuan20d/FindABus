@@ -197,10 +197,14 @@ class _Overlay {
   final List<amap.LatLng> path;
   final List<_Symbol> symbols;
   _Overlay(this.path, this.symbols);
-  factory _Overlay.build(LineDetail d, List<GeoPoint> route, int? selected) {
+  factory _Overlay.build(
+    LineDetail d,
+    List<amap.LatLng> route,
+    int? selected,
+  ) {
     final stops = d.stops.where((s) => s.position != null).toList();
     final path = route.length > 1
-        ? route.map(mapPoint).toList()
+        ? route
         : stops.map((s) => mapPoint(s.position!)).toList();
     final positions = vehicleLocations(d.vehicles);
     final byId = {
@@ -317,6 +321,24 @@ Future<Uint8List> _makeIcon(_Pin type) async {
 }
 
 final _images = Future.wait(_Pin.values.map(_makeIcon));
+final _descriptors = _images.then(
+  (list) => [
+    for (final pin in _Pin.values)
+      amap.BitmapDescriptor.bytes(
+        list[pin.index],
+        width: pin.isBus
+            ? 36
+            : pin == _Pin.stop
+            ? 12
+            : 30,
+        height: pin.isBus
+            ? 36
+            : pin == _Pin.stop
+            ? 12
+            : 30,
+      ),
+  ],
+);
 
 /// The API key never passes through Image.network, cache keys, or error text.
 Future<Uint8List> staticBaseMap(
@@ -525,7 +547,8 @@ class _AmapRouteState extends State<AmapRoute>
   }
 
   List<Uint8List>? images;
-  List<GeoPoint> track = const [];
+  List<amap.BitmapDescriptor>? descriptors;
+  List<amap.LatLng> track = const [];
   _Overlay? overlay;
   MapFrame? frame;
   amap.AmapMapController? controller;
@@ -545,13 +568,17 @@ class _AmapRouteState extends State<AmapRoute>
     try {
       final line = widget.detail.line;
       try {
-        track = await widget.api.route(widget.cityId, line.id);
+        track = (await widget.api.route(widget.cityId, line.id))
+            .map(mapPoint)
+            .toList(growable: false);
       } on BusException {
         track = const [];
       }
       if (!mounted) return;
       final icons = await _images;
+      final bitmaps = await _descriptors;
       if (!mounted) return;
+      descriptors = bitmaps;
       rebuildOverlay();
       if (overlay!.path.isEmpty) {
         fail('这条线路没有可用坐标，已显示示意图');
@@ -728,59 +755,61 @@ class _AmapRouteState extends State<AmapRoute>
             ),
           );
         }
-        return _native ??= Listener(
-          onPointerDown: handlePointer,
-          child: amap.AmapMap(
-            mapId: widget.detail.line.key,
-            apiKey: widget.settings.credential!,
-            privacyStatement: const AMapPrivacyStatement(
-              hasContains: true,
-              hasShow: true,
-              hasAgree: true,
-            ),
-            initialCameraPosition: viewport.camera(
-              _pose!,
-              widget.visibleHeight,
-            ),
-            rotateGesturesEnabled: false,
-            tiltGesturesEnabled: false,
-            compassEnabled: false,
-            scaleControlsEnabled: false,
-            onMapCreated: created,
-            onCameraMove: (position) {
-              if (_manual != null) _manual = position;
-            },
-            onError: (_) => fail('高德地图加载失败，请检查平台 Key 和应用绑定'),
-            polylines: {
-              if (data.path.length > 1)
-                amap.Polyline(
-                  polylineId: const amap.PolylineId('route'),
-                  points: data.path,
-                  color: _blue,
-                  width: 6,
-                ),
-            },
-            markers: {
-              for (final pin in data.symbols)
-                amap.Marker(
-                  markerId: amap.MarkerId(pin.id),
-                  position: pin.point,
-                  title: pin.label,
-                  zIndex: pin.type.isBus
-                      ? 6
-                      : pin.type == _Pin.stop
-                      ? 1
-                      : 4,
-                  anchor: const Offset(.5, .5),
-                  icon: amap.BitmapDescriptor.bytes(
-                    images![pin.type.index],
-                    width: pin.size,
-                    height: pin.size,
+        return _native ??= RepaintBoundary(
+          child: Listener(
+            onPointerDown: handlePointer,
+            child: amap.AmapMap(
+              mapId: widget.detail.line.key,
+              apiKey: widget.settings.credential!,
+              privacyStatement: const AMapPrivacyStatement(
+                hasContains: true,
+                hasShow: true,
+                hasAgree: true,
+              ),
+              initialCameraPosition: viewport.camera(
+                _pose!,
+                widget.visibleHeight,
+              ),
+              buildingsEnabled: false,
+              rotateGesturesEnabled: false,
+              tiltGesturesEnabled: false,
+              compassEnabled: false,
+              scaleControlsEnabled: false,
+              onMapCreated: created,
+              onCameraMove: (position) {
+                if (_manual != null) _manual = position;
+              },
+              onCameraMoveEnd: (position) {
+                if (_manual != null) _manual = position;
+              },
+              onError: (_) => fail('高德地图加载失败，请检查平台 Key 和应用绑定'),
+              polylines: {
+                if (data.path.length > 1)
+                  amap.Polyline(
+                    polylineId: const amap.PolylineId('route'),
+                    points: data.path,
+                    color: _blue,
+                    width: 6,
                   ),
-                  consumeTapEvents: true,
-                  onTap: () => tapMarker(pin),
-                ),
-            },
+              },
+              markers: {
+                for (final pin in data.symbols)
+                  amap.Marker(
+                    markerId: amap.MarkerId(pin.id),
+                    position: pin.point,
+                    title: pin.label,
+                    zIndex: pin.type.isBus
+                        ? 6
+                        : pin.type == _Pin.stop
+                        ? 1
+                        : 4,
+                    anchor: const Offset(.5, .5),
+                    icon: descriptors![pin.type.index],
+                    consumeTapEvents: true,
+                    onTap: () => tapMarker(pin),
+                  ),
+              },
+            ),
           ),
         );
       },

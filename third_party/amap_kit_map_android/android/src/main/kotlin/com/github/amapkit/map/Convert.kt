@@ -603,8 +603,48 @@ object Convert {
         }
     }
 
+    private data class BytesBitmapKey(
+        val contentHash: Int,
+        val byteLength: Int,
+        val scaling: PlatformMapBitmapScaling,
+        val width: Double?,
+        val height: Double?,
+        val imagePixelRatio: Double,
+        val density: Float
+    )
+
+    private val bytesBitmapCache = object : LinkedHashMap<BytesBitmapKey, BitmapDescriptor>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BytesBitmapKey, BitmapDescriptor>?): Boolean {
+            return size > 32
+        }
+    }
+
     @VisibleForTesting
     fun getBitmapFromBytes(
+        bytesMap: PlatformBitmapBytesMap,
+        density: Float,
+        bitmapDescriptorFactory: BitmapDescriptorFactoryWrapper
+    ): BitmapDescriptor {
+        val key = BytesBitmapKey(
+            contentHash = bytesMap.byteData.contentHashCode(),
+            byteLength = bytesMap.byteData.size,
+            scaling = bytesMap.bitmapScaling,
+            width = bytesMap.width,
+            height = bytesMap.height,
+            imagePixelRatio = bytesMap.imagePixelRatio,
+            density = density
+        )
+        synchronized(bytesBitmapCache) {
+            bytesBitmapCache[key]?.let { return it }
+        }
+        val descriptor = decodeBitmapFromBytes(bytesMap, density, bitmapDescriptorFactory)
+        synchronized(bytesBitmapCache) {
+            bytesBitmapCache[key] = descriptor
+        }
+        return descriptor
+    }
+
+    private fun decodeBitmapFromBytes(
         bytesMap: PlatformBitmapBytesMap,
         density: Float,
         bitmapDescriptorFactory: BitmapDescriptorFactoryWrapper

@@ -65,6 +65,9 @@ class FakeApi implements BusApi {
   }
 
   int? requestedOrder;
+  String? requestedPlatformId;
+  List<NearbyStop>? customNearby;
+  List<Platform> Function(String stationId, String? platformId)? customStation;
   List<Stop>? longLine;
   Completer<void>? detailGate;
   int detailCalls = 0;
@@ -75,10 +78,9 @@ class FakeApi implements BusApi {
   @override
   Future<City> localCity(GeoPoint point) async => _cities.first;
   @override
-  Future<List<NearbyStop>> nearby(String cityId, GeoPoint point) async => [
-    NearbyStop(stops[1], 26),
-    NearbyStop(stops[0], 120),
-  ];
+  Future<List<NearbyStop>> nearby(String cityId, GeoPoint point) async =>
+      customNearby ??
+      [NearbyStop(stops[1], 26), NearbyStop(stops[0], 120)];
   @override
   Future<List<City>> cities() async => [..._cities];
   @override
@@ -169,9 +171,17 @@ class FakeApi implements BusApi {
   }
 
   @override
-  Future<List<Platform>> station(String cityId, String stationId) async => [
-    Platform(stops.first, [(line: a, order: 1)]),
-  ];
+  Future<List<Platform>> station(
+    String cityId,
+    String stationId, {
+    String? platformId,
+  }) async {
+    requestedPlatformId = platformId;
+    if (customStation case final fn?) return fn(stationId, platformId);
+    return [
+      Platform(stops.first, [(line: a, order: 1)]),
+    ];
+  }
 }
 
 const _cities = cities;
@@ -989,6 +999,60 @@ void main() {
       t.getCenter(find.text('离我最近')).dy,
       closeTo(t.getCenter(find.text('天慧路北')).dy, 3),
     );
+  });
+  testWidgets('附近非默认站台按 platformId 查询线路，全站台页展示双侧并优先当前站台', (t) async {
+    final model = await launch(t);
+    final api = model.api as FakeApi;
+    const p1 = Stop('022-2333', '易居庭苑', platformId: 'p1');
+    const p2 = Stop('022-2333', '易居庭苑', platformId: 'p2');
+    api.customNearby = const [NearbyStop(p2, 917)];
+    api.customStation = (stationId, platformId) {
+      if (platformId == 'p2') {
+        return [
+          Platform(p2, [(line: b, order: 8)]),
+          const Platform(p1, []),
+        ];
+      }
+      return [
+        Platform(p1, [(line: a, order: 1)]),
+        Platform(p2, [(line: b, order: 8)]),
+      ];
+    };
+    await tap(t, find.text('使用定位'));
+    expect(api.requestedPlatformId, 'p2');
+    expect(find.text('易居庭苑'), findsOneWidget);
+    expect(find.text('本站台暂无线路'), findsNothing);
+    expect(find.textContaining('开往 天慧路总站'), findsOneWidget);
+    await tap(t, find.text('查看全部站台和线路'));
+    expect(api.requestedPlatformId, isNull);
+    expect(find.text('站台 1'), findsOneWidget);
+    expect(find.text('站台 2'), findsOneWidget);
+    expect(
+      t.getTopLeft(find.textContaining('开往 天慧路总站')).dy,
+      lessThan(t.getTopLeft(find.textContaining('开往 天河北公交总站')).dy),
+    );
+  });
+  testWidgets('单侧站台确实无线路时保留查看全部站台入口', (t) async {
+    final model = await launch(t);
+    final api = model.api as FakeApi;
+    const p1 = Stop('022-2333', '易居庭苑', platformId: 'p1');
+    const p2 = Stop('022-2333', '易居庭苑', platformId: 'p2');
+    api.customNearby = const [NearbyStop(p2, 120)];
+    api.customStation = (stationId, platformId) {
+      if (platformId == 'p2') {
+        return const [Platform(p2, []), Platform(p1, [])];
+      }
+      return [
+        Platform(p1, [(line: a, order: 1)]),
+        const Platform(p2, []),
+      ];
+    };
+    await tap(t, find.text('使用定位'));
+    expect(find.text('本站台暂无线路'), findsOneWidget);
+    expect(find.text('查看全部站台和线路'), findsOneWidget);
+    await tap(t, find.text('查看全部站台和线路'));
+    expect(find.text('站台 1'), findsOneWidget);
+    expect(find.textContaining('开往 天河北公交总站'), findsOneWidget);
   });
   testWidgets('拒绝定位仍可搜索', (t) async {
     final model = await launch(t, location: const TestLocation(denied: true));

@@ -31,6 +31,12 @@ class _StationPageState extends State<StationPage> {
           final platforms = snapshot.requireData
               .where((p) => p.services.isNotEmpty)
               .toList();
+          if (widget.stop.platformId.isNotEmpty) {
+            final index = platforms.indexWhere(
+              (p) => p.stop.platformId == widget.stop.platformId,
+            );
+            if (index > 0) platforms.insert(0, platforms.removeAt(index));
+          }
           if (platforms.isEmpty) return const Message('暂无途经线路');
           return ListView(
             padding: const EdgeInsets.symmetric(vertical: 12),

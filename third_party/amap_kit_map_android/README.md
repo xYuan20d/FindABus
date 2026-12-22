@@ -6,3 +6,5 @@ FindABus hides the stock zoom and location controls via AMap UiSettings in AmapM
 Pinch, pan and legal attribution remain in place. The application has no separate expand button.
 
 For stable vehicle IDs, MarkersController reuses the current native marker and MarkerController linearly interpolates between reported coordinates. Identical positions are ignored. Removed markers and disposed maps cancel their animators. A new fix replaces an unfinished animation, starting from its current position.
+
+AmapMapController uses TextureMapView so AndroidView runs on Flutter's Texture Layer Hybrid Composition instead of falling back to a VirtualDisplay for SurfaceView, disables 3D buildings/indoor maps/POI touch by default (and re-applies them after map load), throttles onCameraChange IPC during gestures, caches decoded byte-backed marker bitmaps, caches AndroidView creationParams per mapId, and skips empty overlay updates.

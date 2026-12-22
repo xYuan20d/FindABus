@@ -16,7 +16,11 @@ abstract interface class BusApi {
   Future<SearchResult> search(String cityId, String keyword);
   Future<List<BusLine>> moreLines(String cityId, String keyword);
   Future<LineDetail> detail(String cityId, BusLine line, {int? targetOrder});
-  Future<List<Platform>> station(String cityId, String stationId);
+  Future<List<Platform>> station(
+    String cityId,
+    String stationId, {
+    String? platformId,
+  });
   Future<List<Vehicle>> vehicles(
     String cityId,
     BusLine line, {
@@ -197,15 +201,85 @@ class ChelaileClient implements BusApi {
     );
   }
 
-  @override
-  Future<List<Platform>> station(String cityId, String stationId) async {
+  Future<List<Json>> _stationRows(
+    String cityId,
+    String stationId, {
+    String? platformId,
+  }) async {
     final data = await _transport.get(
       '/bus/stop!encryptedPhyStnDetail.action',
       cityId,
-      {'stationId': stationId},
+      {
+        'stationId': stationId,
+        if (platformId != null && platformId.isNotEmpty)
+          'physicalStId': platformId,
+      },
     );
     if (data['stationList'] is! List) throw const BusException('未获取到站台信息');
-    return _rows(data['stationList']).map(Platform.fromJson).toList();
+    return _rows(data['stationList']).toList();
+  }
+
+  @override
+  Future<List<Platform>> station(
+    String cityId,
+    String stationId, {
+    String? platformId,
+  }) async {
+    final target = platformId?.trim() ?? '';
+    if (target.isNotEmpty) {
+      List<Json> rows;
+      try {
+        rows = await _stationRows(cityId, stationId, platformId: target);
+      } on BusException catch (e) {
+        if (e.status == null || e.status!.startsWith('HTTP ')) rethrow;
+        rows = await _stationRows(cityId, stationId);
+      }
+      return rows.map(Platform.fromJson).toList();
+    }
+    final rows = await _stationRows(cityId, stationId);
+    final platforms = rows.map(Platform.fromJson).toList();
+    final stubIndices = <int>[];
+    final seen = <String>{};
+    for (var i = 0; i < rows.length; i++) {
+      final pid = platforms[i].stop.platformId;
+      if (platforms[i].services.isEmpty &&
+          pid.isNotEmpty &&
+          _hasStubLines(rows[i]) &&
+          seen.add(pid)) {
+        stubIndices.add(i);
+      }
+    }
+    for (var start = 0; start < stubIndices.length; start += 4) {
+      final end = start + 4 > stubIndices.length
+          ? stubIndices.length
+          : start + 4;
+      final batch = stubIndices.sublist(start, end);
+      final hydrated = await Future.wait([
+        for (final i in batch)
+          _stationRows(
+                cityId,
+                stationId,
+                platformId: platforms[i].stop.platformId,
+              )
+              .then<Platform?>((list) {
+                final pid = platforms[i].stop.platformId;
+                for (final row in list) {
+                  if (_s(row['physicalStId']) == pid) {
+                    return Platform.fromJson(row);
+                  }
+                }
+                return null;
+              })
+              .catchError((_) => null, test: (e) => e is BusException),
+      ]);
+      for (var k = 0; k < batch.length; k++) {
+        final updated = hydrated[k];
+        if (updated != null && updated.services.isNotEmpty) {
+          platforms[batch[k]] = updated;
+        }
+      }
+    }
+    return platforms;
   }
 
   void close() => _transport.close();

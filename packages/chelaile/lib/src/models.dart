@@ -293,6 +293,14 @@ class SearchResult {
   const SearchResult(this.lines, this.stops, {this.lineCount = 0});
 }
 
+bool _hasStubLines(Json row) => _rows(row['lines']).any((item) {
+  final line = item['line'];
+  return line is Json &&
+      _isBus(line) &&
+      _s(line['lineNo']).isEmpty &&
+      _s(line['name']).isNotEmpty;
+});
+
 class Platform {
   final Stop stop;
   final List<({BusLine line, int? order})> services;
