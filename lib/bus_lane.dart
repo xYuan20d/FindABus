@@ -76,6 +76,8 @@ class _StationList extends CustomScrollView {
     required this.detail,
     required this.panel,
     required super.slivers,
+    this.ridingBusId,
+    this.onLongPressVehicles,
   }) : super(
          controller: panel.scroll,
          dragStartBehavior: DragStartBehavior.down,
@@ -86,6 +88,8 @@ class _StationList extends CustomScrollView {
 
   final LineDetail detail;
   final PanelMotion panel;
+  final String? ridingBusId;
+  final ValueChanged<List<Vehicle>>? onLongPressVehicles;
 
   @override
   Widget buildViewport(
@@ -96,8 +100,68 @@ class _StationList extends CustomScrollView {
   ) => _BusLane(
     detail: detail,
     panel: panel,
+    ridingBusId: ridingBusId,
+    onLongPressVehicles: onLongPressVehicles,
     child: super.buildViewport(context, offset, axisDirection, slivers),
   );
+}
+
+typedef _LaneGroup = ({
+  double center,
+  int count,
+  List<Vehicle> vehicles,
+  VehicleDeck deck,
+  bool riding,
+});
+
+List<_LaneGroup> _computeLaneGroups({
+  required PanelMotion panel,
+  required RenderBox viewport,
+  required Size size,
+  required Map<String, double> start,
+  required Map<String, double> end,
+  required Map<String, Vehicle> vehicles,
+  required double progress,
+  required bool reduced,
+  required String? ridingBusId,
+}) {
+  final items = <({double y, Vehicle bus})>[];
+  for (final e in end.entries) {
+    final bus = vehicles[e.key];
+    if (bus == null) continue;
+    final from = start[e.key] ?? e.value;
+    final index = reduced ? e.value : from + (e.value - from) * progress;
+    final a = index.floor(), b = index.ceil();
+    final top = panel.rowCenter(a, viewport);
+    final bottom = a == b ? top : panel.rowCenter(b, viewport);
+    if (top == null || bottom == null) continue;
+    final y = top + (bottom - top) * (index - a);
+    if (y.isFinite && y >= -36 && y <= size.height + 36) {
+      items.add((y: y, bus: bus));
+    }
+  }
+  items.sort((a, b) => a.y.compareTo(b.y));
+  final groups = <_LaneGroup>[];
+  var first = 0;
+  for (final g in groupLaneMarkers(items.map((m) => m.y))) {
+    final slice = items.skip(first).take(g.count).map((m) => m.bus).toList();
+    first += g.count;
+    final riding =
+        ridingBusId != null &&
+        ridingBusId.isNotEmpty &&
+        slice.any((b) => b.id == ridingBusId);
+    final deck = riding
+        ? slice.firstWhere((b) => b.id == ridingBusId).features.deck
+        : sharedDeck(slice.map((b) => b.features.deck));
+    groups.add((
+      center: g.center,
+      count: g.count,
+      vehicles: slice,
+      deck: deck,
+      riding: riding,
+    ));
+  }
+  return groups;
 }
 
 class _BusLane extends StatefulWidget {
@@ -105,10 +169,14 @@ class _BusLane extends StatefulWidget {
     required this.detail,
     required this.panel,
     required this.child,
+    this.ridingBusId,
+    this.onLongPressVehicles,
   });
   final LineDetail detail;
   final PanelMotion panel;
   final Widget child;
+  final String? ridingBusId;
+  final ValueChanged<List<Vehicle>>? onLongPressVehicles;
 
   @override
   State<_BusLane> createState() => _BusLaneState();
@@ -171,84 +239,152 @@ class _BusLaneState extends State<_BusLane>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => CustomPaint(
-    key: layer,
-    foregroundPainter: _LanePainter(
+  void _handleLongPress(
+    LongPressStartDetails details,
+    Map<String, Vehicle> vehicles,
+    bool reduced,
+  ) {
+    final callback = widget.onLongPressVehicles;
+    if (callback == null) return;
+    final viewport = layer.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null || viewport.size.isEmpty) return;
+    final pos = details.localPosition;
+    if ((pos.dx - _laneCenter).abs() > 34) return;
+    final groups = _computeLaneGroups(
       panel: widget.panel,
-      decks: {
-        for (final (i, bus) in widget.detail.vehicles.indexed)
-          _vehicleKey(bus, i): bus.features.deck,
-      },
-      layer: layer,
-      clock: clock,
+      viewport: viewport,
+      size: viewport.size,
       start: start,
       end: end,
-      blue: context.colors.brightness == Brightness.dark
-          ? const Color(0xff3474ef)
-          : context.colors.primary,
-      border: context.colors.surface,
-      reduced: MediaQuery.disableAnimationsOf(context),
-    ),
-    child: RepaintBoundary(child: widget.child),
-  );
+      vehicles: vehicles,
+      progress: clock.value,
+      reduced: reduced,
+      ridingBusId: widget.ridingBusId,
+    );
+    _LaneGroup? nearest;
+    var bestDy = 28.0;
+    for (final g in groups) {
+      final dy = (pos.dy - g.center).abs();
+      if (dy <= bestDy) {
+        bestDy = dy;
+        nearest = g;
+      }
+    }
+    if (nearest == null) return;
+    final selectable = nearest.vehicles.where((v) => v.id.isNotEmpty).toList();
+    if (selectable.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    callback(selectable);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vehicles = {
+      for (final (i, bus) in widget.detail.vehicles.indexed)
+        _vehicleKey(bus, i): bus,
+    };
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPressStart: widget.onLongPressVehicles == null
+          ? null
+          : (d) => _handleLongPress(d, vehicles, reduced),
+      child: CustomPaint(
+        key: layer,
+        foregroundPainter: _LanePainter(
+          panel: widget.panel,
+          vehicles: vehicles,
+          layer: layer,
+          clock: clock,
+          start: start,
+          end: end,
+          blue: context.colors.brightness == Brightness.dark
+              ? const Color(0xff3474ef)
+              : context.colors.primary,
+          border: context.colors.surface,
+          reduced: reduced,
+          ridingBusId: widget.ridingBusId,
+        ),
+        child: RepaintBoundary(child: widget.child),
+      ),
+    );
+  }
 }
 
 class _LanePainter extends CustomPainter {
   _LanePainter({
     required this.panel,
     required this.layer,
-    required this.decks,
+    required this.vehicles,
     required this.clock,
     required this.start,
     required this.end,
     required this.blue,
     required this.border,
     required this.reduced,
+    required this.ridingBusId,
   }) : super(repaint: Listenable.merge([panel.scroll, clock]));
   final PanelMotion panel;
   final GlobalKey layer;
-  final Map<String, VehicleDeck> decks;
+  final Map<String, Vehicle> vehicles;
   final Animation<double> clock;
   final Map<String, double> start, end;
   final Color blue, border;
   final bool reduced;
+  final String? ridingBusId;
 
   @override
   void paint(Canvas canvas, Size size) {
     final viewport = layer.currentContext?.findRenderObject() as RenderBox?;
     if (viewport == null || size.isEmpty) return;
-    final markers = <({double y, VehicleDeck deck})>[];
-    for (final e in end.entries) {
-      final from = start[e.key] ?? e.value;
-      final index = reduced ? e.value : from + (e.value - from) * clock.value;
-      final a = index.floor(), b = index.ceil();
-      final top = panel.rowCenter(a, viewport);
-      final bottom = a == b ? top : panel.rowCenter(b, viewport);
-      if (top == null || bottom == null) continue;
-      final y = top + (bottom - top) * (index - a);
-      if (y.isFinite && y >= -36 && y <= size.height + 36) {
-        markers.add((y: y, deck: decks[e.key] ?? VehicleDeck.unknown));
-      }
-    }
+    final groups = _computeLaneGroups(
+      panel: panel,
+      viewport: viewport,
+      size: size,
+      start: start,
+      end: end,
+      vehicles: vehicles,
+      progress: clock.value,
+      reduced: reduced,
+      ridingBusId: ridingBusId,
+    );
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    markers.sort((a, b) => a.y.compareTo(b.y));
-    var first = 0;
-    for (final group in groupLaneMarkers(markers.map((m) => m.y))) {
-      final deck = sharedDeck(
-        markers.skip(first).take(group.count).map((m) => m.deck),
-      );
-      _draw(canvas, Offset(_laneCenter, group.center), group.count, deck);
-      first += group.count;
+    for (final group in groups) {
+      if (!group.riding) {
+        _draw(
+          canvas,
+          Offset(_laneCenter, group.center),
+          group.count,
+          group.deck,
+          false,
+        );
+      }
+    }
+    for (final group in groups) {
+      if (group.riding) {
+        _draw(
+          canvas,
+          Offset(_laneCenter, group.center),
+          group.count,
+          group.deck,
+          true,
+        );
+      }
     }
     canvas.restore();
   }
 
-  void _draw(Canvas c, Offset center, int count, VehicleDeck deck) {
+  void _draw(
+    Canvas c,
+    Offset center,
+    int count,
+    VehicleDeck deck,
+    bool riding,
+  ) {
     c.save();
     c.translate(center.dx, center.dy);
-    paintVehicleBody(c, deck, blue, border);
+    paintVehicleBody(c, deck, blue, border, riding: riding);
     if (count > 1) {
       final paint = Paint();
       const pivot = Offset(10, -9);

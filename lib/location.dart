@@ -52,7 +52,7 @@ class DeviceLocation implements LocationProvider, RideLocationProvider {
       locationSettings: AndroidSettings(
         forceLocationManager: true,
         accuracy: LocationAccuracy.high,
-        intervalDuration: const Duration(seconds: 3),
+        intervalDuration: const Duration(seconds: 2),
         distanceFilter: 0,
       ),
     ).map(

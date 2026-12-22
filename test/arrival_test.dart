@@ -122,9 +122,15 @@ void main() {
   testWidgets('长按诊断区分系统允许和本条已提升，不取消现有提醒', (t) async {
     const channel = MethodChannel('cn.findabus/arrival');
     final messenger = t.binding.defaultBinaryMessenger;
-    var allowed = false, promoted = false;
+    var allowed = false, promoted = false, unrestricted = false;
+    var batteryCalls = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'current') return null;
+      if (call.method == 'battery') {
+        batteryCalls++;
+        unrestricted = true;
+        return null;
+      }
       if (call.method == 'diagnostics') {
         return {
           'model': 'OPPO 测试设备',
@@ -136,6 +142,7 @@ void main() {
           'eligible': true,
           'allowed': allowed,
           'promoted': promoted,
+          'unrestricted': unrestricted,
         };
       }
       fail('unexpected: ${call.method}');
@@ -148,9 +155,14 @@ void main() {
     await t.longPress(find.byIcon(Icons.notifications_none_rounded));
     await t.pumpAndSettle();
     expect(find.textContaining('系统当前不允许提升'), findsOneWidget);
+    expect(find.text('后台运行不受限'), findsOneWidget);
+    expect(find.text('允许无限制后台运行'), findsOneWidget);
+    await tap(t, find.text('允许无限制后台运行'));
+    expect(batteryCalls, 1);
     allowed = true;
     await tap(t, find.byTooltip('刷新状态'));
     expect(find.textContaining('暂未提升'), findsOneWidget);
+    expect(find.text('电池与后台设置'), findsOneWidget);
     promoted = true;
     await tap(t, find.byTooltip('刷新状态'));
     expect(find.textContaining('Android 已提升'), findsOneWidget);
@@ -185,10 +197,61 @@ void main() {
     await tap(t, bell);
     expect(active, isNotNull);
     expect(find.byTooltip('取消到站提醒'), findsOneWidget);
+    final reminderBadge = find.byKey(const ValueKey('stop-reminder-2'));
+    expect(reminderBadge, findsOneWidget);
+    expect(
+      find.descendant(of: reminderBadge, matching: find.text('等车')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: reminderBadge,
+        matching: find.byIcon(Icons.notifications_active_rounded),
+      ),
+      findsOneWidget,
+    );
     await tap(t, find.text('天慧路总站'));
     expect(find.byTooltip('开启到站提醒'), findsOneWidget);
+    expect(reminderBadge, findsOneWidget);
     await tap(t, find.text('天慧路北'));
     await tap(t, find.byTooltip('取消到站提醒'));
     expect(active, isNull);
+    expect(reminderBadge, findsNothing);
+  });
+
+  testWidgets('同站同时有离我最近与提醒铃铛时，铃铛排在离我最近后面且不重叠', (t) async {
+    const channel = MethodChannel('cn.findabus/arrival');
+    String? active;
+    final messenger = t.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'current') return active;
+      if (call.method == 'stop') {
+        active = null;
+        return null;
+      }
+      if (call.method == 'start') {
+        active = call.arguments['id'] as String;
+        return 'started';
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await launch(t);
+    await tap(t, find.text('使用定位'));
+    await enter(t, '78A');
+    await tap(t, find.text('78A路'));
+    await tap(t, find.byIcon(Icons.notifications_none_rounded));
+    final nearestBadge = find.byKey(const ValueKey('stop-nearest-2'));
+    final reminderBadge = find.byKey(const ValueKey('stop-reminder-2'));
+    expect(nearestBadge, findsOneWidget);
+    expect(reminderBadge, findsOneWidget);
+    final nearestRect = t.getRect(nearestBadge);
+    final reminderRect = t.getRect(reminderBadge);
+    expect(nearestRect.overlaps(reminderRect), isFalse);
+    expect(
+      reminderRect.left >= nearestRect.right ||
+          reminderRect.top >= nearestRect.bottom,
+      isTrue,
+    );
   });
 }

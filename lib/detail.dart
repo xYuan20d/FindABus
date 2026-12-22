@@ -126,6 +126,150 @@ class _LinePageState extends State<LinePage>
     }
   }
 
+  void toggleRideVehicle(Vehicle bus) {
+    if (!ride.supported || bus.id.isEmpty) return;
+    if (ride.active != null && ride.active!.busId == bus.id) {
+      showRide();
+      return;
+    }
+    if (ride.busId == bus.id) {
+      ride.clearManual();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            persist: false,
+            duration: Duration(seconds: 3),
+            content: Text('已取消当前乘坐车辆'),
+          ),
+        );
+      return;
+    }
+    ride.selectManual(bus);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: const Text('已设为当前乘坐车辆，点前方站点即可开启下车提醒'),
+          action: SnackBarAction(
+            label: '取消',
+            onPressed: ride.clearManual,
+          ),
+        ),
+      );
+  }
+
+  Future<void> pickLongPressedVehicles(List<Vehicle> buses) async {
+    if (!ride.supported || buses.isEmpty) return;
+    if (buses.length == 1) {
+      toggleRideVehicle(buses.single);
+      return;
+    }
+    final names = {
+      for (final s in detail?.stops ?? const <Stop>[]) s.order: s.name,
+    };
+    final chosen = await showModalBottomSheet<Vehicle>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          children: [
+            Text('选择当前乘坐的公交车', style: context.fonts.titleLarge),
+            const SizedBox(height: 8),
+            for (final bus in buses)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: VehicleIcon(
+                  bus.features.deck,
+                  size: 30,
+                  riding: bus.id == ride.busId,
+                ),
+                title: Text(
+                  bus.features.labels.isEmpty
+                      ? '${bus.features.deck.label}公交车'
+                      : bus.features.labels.join(' · '),
+                ),
+                subtitle: Text(
+                  [
+                    names[bus.order] == null
+                        ? '第 ${bus.order} 站附近'
+                        : bus.atStop
+                        ? '已到达 ${names[bus.order]}'
+                        : '驶向 ${names[bus.order]}',
+                    if (bus.time.split(' ').last.isNotEmpty)
+                      '${bus.time.split(' ').last} 上报',
+                  ].join('  '),
+                ),
+                trailing: bus.id == ride.busId
+                    ? const Icon(
+                        Icons.check_circle_rounded,
+                        color: ridingBusColor,
+                      )
+                    : null,
+                onTap: () => Navigator.pop(context, bus),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && chosen != null) toggleRideVehicle(chosen);
+  }
+
+  Future<void> quickSubscribeAlight(Stop stop) async {
+    if (!ride.supported) return;
+    final currentActive = ride.active;
+    try {
+      if (currentActive != null &&
+          currentActive.order == stop.order &&
+          currentActive.stopId == stop.id) {
+        await ride.cancel();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              persist: false,
+              duration: Duration(seconds: 3),
+              content: Text('已取消下车提醒'),
+            ),
+          );
+        return;
+      }
+      await ride.setDestination(stop);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            duration: const Duration(seconds: 4),
+            content: Text('已开启 ${stop.name} 下车提醒'),
+          ),
+        );
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      if (e.code == 'disabled') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            persist: false,
+            content: const Text('请先允许通知，再开启下车提醒'),
+            action: SnackBarAction(
+              label: '通知设置',
+              onPressed: () => _alerts.invokeMethod<void>('settings'),
+            ),
+          ),
+        );
+      } else {
+        showRide();
+      }
+    }
+  }
+
   LineDetail? detail;
   Object? error;
   bool busy = false;
@@ -474,7 +618,9 @@ class _LinePageState extends State<LinePage>
                       child: Text(
                         aboard
                             ? destination == null
-                                  ? '已识别乘车，请选下车站'
+                                  ? ride.isManual
+                                        ? '已选乘车，请选下车站'
+                                        : '已识别乘车，请选下车站'
                                   : '${destination.name} 下车'
                             : stop == null
                             ? '停靠 ${d.stops.length} 站${skipped == 0 ? '' : '  跳过 $skipped 站'}'
@@ -489,7 +635,44 @@ class _LinePageState extends State<LinePage>
                     if (!aboard &&
                         stop != null &&
                         defaultTargetPlatform == TargetPlatform.android)
-                      ArrivalBell(model: widget.model, line: line, stop: stop),
+                      ArrivalBell(model: widget.model, line: line, stop: stop)
+                    else if (aboard &&
+                        destination != null &&
+                        defaultTargetPlatform == TargetPlatform.android)
+                      Tooltip(
+                        message:
+                            active != null &&
+                                active.order == destination.order &&
+                                active.stopId == destination.id
+                            ? '取消下车提醒'
+                            : '开启下车提醒',
+                        triggerMode: TooltipTriggerMode.manual,
+                        child: GestureDetector(
+                          onLongPress: () => showLiveStatus(context),
+                          child: IconButton(
+                            icon: Icon(
+                              active != null &&
+                                      active.order == destination.order &&
+                                      active.stopId == destination.id
+                                  ? Icons.notifications_active_rounded
+                                  : Icons.notifications_none_rounded,
+                              size: 20,
+                            ),
+                            color:
+                                active != null &&
+                                    active.order == destination.order &&
+                                    active.stopId == destination.id
+                                ? ridingBusColor
+                                : colors.onSurfaceVariant,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            onPressed: () => quickSubscribeAlight(destination),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -538,7 +721,14 @@ class _LinePageState extends State<LinePage>
             onTap: () => showModalBottomSheet<void>(
               context: context,
               showDragHandle: true,
-              builder: (_) => _VehicleList(widget.model, d, order, now),
+              builder: (_) => _VehicleList(
+                widget.model,
+                d,
+                order,
+                now,
+                ridingBusId: ride.busId,
+                onSelectRide: ride.supported ? toggleRideVehicle : null,
+              ),
             ),
             child: Padding(
               padding: const EdgeInsets.only(top: 7, bottom: 15),
@@ -591,20 +781,24 @@ class _LinePageState extends State<LinePage>
                         padding: const EdgeInsets.symmetric(horizontal: 5),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         foregroundColor: aboard
-                            ? colors.primary
+                            ? ridingBusColor
                             : colors.onSurfaceVariant,
                         textStyle: context.fonts.labelMedium,
                       ),
                       icon: Icon(
                         active != null
                             ? Icons.notifications_active_rounded
+                            : aboard
+                            ? Icons.directions_bus_filled_rounded
                             : Icons.bus_alert_outlined,
                         size: 17,
                       ),
                       label: Text(
                         active != null
                             ? '提醒中'
-                            : ride.scanning && !aboard
+                            : aboard
+                            ? '已乘车'
+                            : ride.scanning
                             ? '识别乘车中'
                             : '下车提醒',
                       ),
@@ -619,10 +813,22 @@ class _LinePageState extends State<LinePage>
     );
   }
 
-  Widget stationRow(LineDetail d, int index, int? nearest) {
+  Widget stationRow(
+    LineDetail d,
+    int index,
+    int? nearest,
+    LineReminder? reminder,
+  ) {
     final stops = d.itinerary;
     final stop = stops[index];
     final selected = !stop.skipped && order == stop.order;
+    final stopReminder =
+        !stop.skipped &&
+            reminder != null &&
+            reminder.order == stop.order &&
+            reminder.stopId == stop.id
+        ? reminder
+        : null;
     final buses = d.vehicles.where((v) => v.order == stop.order).toList();
     final colors = context.colors;
     final endpoint = stop == d.stops.first || stop == d.stops.last;
@@ -699,7 +905,7 @@ class _LinePageState extends State<LinePage>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Wrap(
-                            spacing: 8,
+                            spacing: 6,
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
@@ -721,6 +927,7 @@ class _LinePageState extends State<LinePage>
                                   nearest != null &&
                                   stop.order == nearest)
                                 DecoratedBox(
+                                  key: ValueKey('stop-nearest-${stop.order}'),
                                   decoration: BoxDecoration(
                                     color: colors.primary.withValues(
                                       alpha: .11,
@@ -747,6 +954,49 @@ class _LinePageState extends State<LinePage>
                                             style: context.fonts.labelSmall!
                                                 .copyWith(
                                                   color: colors.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              if (stopReminder != null)
+                                DecoratedBox(
+                                  key: ValueKey('stop-reminder-${stop.order}'),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        (stopReminder.alight
+                                                ? ridingBusColor
+                                                : colors.primary)
+                                            .withValues(alpha: .12),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 3,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.notifications_active_rounded,
+                                          size: 12,
+                                          color: stopReminder.alight
+                                              ? ridingBusColor
+                                              : colors.primary,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Flexible(
+                                          child: Text(
+                                            stopReminder.alight ? '下车' : '等车',
+                                            style: context.fonts.labelSmall!
+                                                .copyWith(
+                                                  color: stopReminder.alight
+                                                      ? ridingBusColor
+                                                      : colors.primary,
                                                   fontWeight: FontWeight.w600,
                                                 ),
                                           ),
@@ -825,19 +1075,35 @@ class _LinePageState extends State<LinePage>
         mainAxisMargin: 6,
         thumbColor: context.colors.onSurfaceVariant.withValues(alpha: .32),
         child: panel.listGestures(
-          _StationList(
-            panel: panel,
-            detail: d,
-            slivers: [
-              SliverList.builder(
-                itemCount: d.itinerary.length,
-                itemBuilder: (_, i) => KeyedSubtree(
-                  key: panel.rowKey(i),
-                  child: panel.wheelRegion(stationRow(d, i, nearest)),
-                ),
-              ),
-              SliverToBoxAdapter(child: SizedBox(height: bottom + 20)),
-            ],
+          ValueListenableBuilder<String?>(
+            valueListenable: _currentReminder,
+            builder: (_, raw, _) {
+              final reminder = parseLineReminder(
+                widget.model.city.id,
+                d.line.key,
+                raw,
+              );
+              return _StationList(
+                panel: panel,
+                detail: d,
+                ridingBusId: ride.busId,
+                onLongPressVehicles: ride.supported
+                    ? pickLongPressedVehicles
+                    : null,
+                slivers: [
+                  SliverList.builder(
+                    itemCount: d.itinerary.length,
+                    itemBuilder: (_, i) => KeyedSubtree(
+                      key: panel.rowKey(i),
+                      child: panel.wheelRegion(
+                        stationRow(d, i, nearest, reminder),
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(child: SizedBox(height: bottom + 20)),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1073,6 +1339,10 @@ class _LinePageState extends State<LinePage>
                                   visibleHeight: visible,
                                   overlap: sheetRadius,
                                   focusRequest: focusRequest,
+                                  ridingBusId: ride.busId,
+                                  onToggleRide: ride.supported
+                                      ? toggleRideVehicle
+                                      : null,
                                   onSelect: selectFromMap,
                                   onFailure: (message) {
                                     if (!mounted) return;
@@ -1098,6 +1368,7 @@ class _LinePageState extends State<LinePage>
                                   topInset: top,
                                   expanded: compact,
                                   showRoute: visible > top + 62,
+                                  ridingBusId: ride.busId,
                                   onSelect: selectFromMap,
                                 ),
                         ),

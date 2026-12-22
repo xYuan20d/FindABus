@@ -14,6 +14,7 @@ class RouteMap extends StatelessWidget {
     required this.topInset,
     required this.expanded,
     this.showRoute = true,
+    this.ridingBusId,
   });
 
   final LineDetail detail;
@@ -21,6 +22,7 @@ class RouteMap extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final double topInset;
   final bool expanded, showRoute;
+  final String? ridingBusId;
 
   @override
   Widget build(BuildContext context) {
@@ -36,9 +38,9 @@ class RouteMap extends StatelessWidget {
           math.max(topInset + 68, size.height - 106),
         );
         final points = projectStops(detail.stops, bounds);
-        final groups = <int, List<VehicleDeck>>{};
+        final groups = <int, List<Vehicle>>{};
         for (final v in detail.vehicles) {
-          (groups[v.order] ??= []).add(v.features.deck);
+          (groups[v.order] ??= []).add(v);
         }
         return InteractiveViewer(
           key: ValueKey((detail.line.key, expanded)),
@@ -82,12 +84,18 @@ class RouteMap extends StatelessWidget {
                   ),
                 ),
                 for (final (i, stop) in detail.stops.indexed)
-                  if (groups[stop.order] case final List<VehicleDeck> decks)
+                  if (groups[stop.order] case final List<Vehicle> buses)
                     Positioned(
                       left: points[i].dx - 16,
                       top: points[i].dy - 17,
                       child: IgnorePointer(
-                        child: _BusMarker(decks.length, sharedDeck(decks)),
+                        child: _BusMarker(
+                          buses.length,
+                          sharedDeck(buses.map((b) => b.features.deck)),
+                          riding:
+                              ridingBusId != null &&
+                              buses.any((b) => b.id == ridingBusId),
+                        ),
                       ),
                     ),
               ],
@@ -100,25 +108,33 @@ class RouteMap extends StatelessWidget {
 }
 
 class _BusMarker extends StatelessWidget {
-  const _BusMarker(this.count, this.deck);
+  const _BusMarker(this.count, this.deck, {this.riding = false});
   final VehicleDeck deck;
   final int count;
+  final bool riding;
   @override
   Widget build(BuildContext context) => Semantics(
-    label: '$count 辆${deck.label}公交车',
+    label: '${riding ? "当前乘坐，" : ""}$count 辆${deck.label}公交车',
     child: Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: deck == VehicleDeck.doubleDeck
+        color: riding
+            ? ridingBusColor
+            : deck == VehicleDeck.doubleDeck
             ? doubleDeckColor
             : const Color(0xff135bea),
-        border: Border.all(color: Colors.white, width: 2.5),
+        border: Border.all(
+          color: riding ? const Color(0xffffd267) : Colors.white,
+          width: 2.5,
+        ),
         borderRadius: BorderRadius.circular(12),
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x5511348f),
-            blurRadius: 8,
-            offset: Offset(0, 3),
+            color: riding
+                ? ridingBusColor.withValues(alpha: .45)
+                : const Color(0x5511348f),
+            blurRadius: riding ? 12 : 8,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -126,7 +142,7 @@ class _BusMarker extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (deck != VehicleDeck.unknown)
-            VehicleIcon(deck, size: 19, compact: true)
+            VehicleIcon(deck, size: 19, compact: true, riding: riding)
           else
             const Icon(
               Icons.directions_bus_rounded,

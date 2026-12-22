@@ -157,13 +157,22 @@ enum _Pin {
   picked,
   bus,
   single,
-  doubleDeck;
+  doubleDeck,
+  ridingBus,
+  ridingSingle,
+  ridingDoubleDeck;
 
-  bool get isBus => this == bus || this == single || this == doubleDeck;
-  static _Pin forDeck(VehicleDeck deck) => switch (deck) {
-    VehicleDeck.doubleDeck => doubleDeck,
-    VehicleDeck.single => single,
-    VehicleDeck.unknown => bus,
+  bool get isBus =>
+      this == bus ||
+      this == single ||
+      this == doubleDeck ||
+      isRiding;
+  bool get isRiding =>
+      this == ridingBus || this == ridingSingle || this == ridingDoubleDeck;
+  static _Pin forDeck(VehicleDeck deck, {bool riding = false}) => switch (deck) {
+    VehicleDeck.doubleDeck => riding ? ridingDoubleDeck : doubleDeck,
+    VehicleDeck.single => riding ? ridingSingle : single,
+    VehicleDeck.unknown => riding ? ridingBus : bus,
   };
 }
 
@@ -173,8 +182,18 @@ class _Symbol {
   final amap.LatLng point;
   final String label;
   final int? order;
-  const _Symbol(this.id, this.type, this.point, this.label, [this.order]);
-  double get size => type.isBus
+  final Vehicle? vehicle;
+  const _Symbol(
+    this.id,
+    this.type,
+    this.point,
+    this.label, [
+    this.order,
+    this.vehicle,
+  ]);
+  double get size => type.isRiding
+      ? 40
+      : type.isBus
       ? 36
       : type == _Pin.stop
       ? 12
@@ -200,8 +219,9 @@ class _Overlay {
   factory _Overlay.build(
     LineDetail d,
     List<amap.LatLng> route,
-    int? selected,
-  ) {
+    int? selected, {
+    String? ridingBusId,
+  }) {
     final stops = d.stops.where((s) => s.position != null).toList();
     final path = route.length > 1
         ? route
@@ -212,10 +232,11 @@ class _Overlay {
         b.id.isEmpty ? 'index-$i' : b.id: b,
     };
     final names = {for (final s in d.stops) s.order: s.name};
-    String title(Vehicle v) {
+    String title(Vehicle v, bool riding) {
       final stop = names[v.order];
       final time = v.time.split(' ').last;
       return [
+        if (riding) '当前乘坐',
         '${v.features.deck.label}公交车',
         ...v.features.labels.where((s) => s != v.features.deck.label),
         if (stop != null) '$stop 附近',
@@ -239,12 +260,18 @@ class _Overlay {
           s.order,
         ),
       for (final entry in positions.entries)
-        _Symbol(
-          'vehicle-${entry.key}',
-          _Pin.forDeck(byId[entry.key]!.features.deck),
-          entry.value,
-          title(byId[entry.key]!),
-        ),
+        () {
+          final bus = byId[entry.key]!;
+          final riding = ridingBusId != null && bus.id == ridingBusId;
+          return _Symbol(
+            'vehicle-${entry.key}',
+            _Pin.forDeck(bus.features.deck, riding: riding),
+            entry.value,
+            title(bus, riding),
+            null,
+            bus,
+          );
+        }(),
     ]);
   }
 }
@@ -253,7 +280,11 @@ const _blue = Color(0xff2058dc);
 Future<Uint8List> _makeIcon(_Pin type) async {
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder)..scale(3);
-  final radius = type == _Pin.stop ? 6.0 : 15.0;
+  final radius = type == _Pin.stop
+      ? 6.0
+      : type.isRiding
+      ? 18.0
+      : 15.0;
   final color = switch (type) {
     _Pin.start => const Color(0xff008969),
     _Pin.end => const Color(0xffda4847),
@@ -268,12 +299,13 @@ Future<Uint8List> _makeIcon(_Pin type) async {
     paintVehicleBody(
       canvas,
       switch (type) {
-        _Pin.doubleDeck => VehicleDeck.doubleDeck,
-        _Pin.single => VehicleDeck.single,
+        _Pin.doubleDeck || _Pin.ridingDoubleDeck => VehicleDeck.doubleDeck,
+        _Pin.single || _Pin.ridingSingle => VehicleDeck.single,
         _ => VehicleDeck.unknown,
       },
       const Color(0xff10355c),
       Colors.white,
+      riding: type.isRiding,
     );
     canvas.restore();
   } else {
@@ -326,12 +358,16 @@ final _descriptors = _images.then(
     for (final pin in _Pin.values)
       amap.BitmapDescriptor.bytes(
         list[pin.index],
-        width: pin.isBus
+        width: pin.isRiding
+            ? 40
+            : pin.isBus
             ? 36
             : pin == _Pin.stop
             ? 12
             : 30,
-        height: pin.isBus
+        height: pin.isRiding
+            ? 40
+            : pin.isBus
             ? 36
             : pin == _Pin.stop
             ? 12
@@ -390,6 +426,8 @@ class AmapRoute extends StatefulWidget {
     required this.focusRequest,
     required this.onSelect,
     required this.onFailure,
+    this.ridingBusId,
+    this.onToggleRide,
   });
   final LineDetail detail;
   final String cityId;
@@ -400,6 +438,8 @@ class AmapRoute extends StatefulWidget {
   final int focusRequest;
   final ValueChanged<int> onSelect;
   final ValueChanged<String> onFailure;
+  final String? ridingBusId;
+  final ValueChanged<Vehicle>? onToggleRide;
   @override
   State<AmapRoute> createState() => _AmapRouteState();
 }
@@ -597,7 +637,12 @@ class _AmapRouteState extends State<AmapRoute>
   }
 
   void rebuildOverlay() {
-    overlay = _Overlay.build(widget.detail, track, widget.order);
+    overlay = _Overlay.build(
+      widget.detail,
+      track,
+      widget.order,
+      ridingBusId: widget.ridingBusId,
+    );
     _native = null;
   }
 
@@ -606,7 +651,8 @@ class _AmapRouteState extends State<AmapRoute>
     super.didUpdateWidget(oldWidget);
     if (images != null &&
         (oldWidget.detail != widget.detail ||
-            oldWidget.order != widget.order)) {
+            oldWidget.order != widget.order ||
+            oldWidget.ridingBusId != widget.ridingBusId)) {
       rebuildOverlay();
     }
     if (widget.settings.desktop) return;
@@ -672,12 +718,21 @@ class _AmapRouteState extends State<AmapRoute>
       widget.onSelect(pin.order!);
       return;
     }
+    final bus = pin.vehicle;
+    final canRide =
+        bus != null && bus.id.isNotEmpty && widget.onToggleRide != null;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           content: Text(pin.label),
-          duration: const Duration(seconds: 3),
+          duration: const Duration(seconds: 4),
+          action: canRide
+              ? SnackBarAction(
+                  label: pin.type.isRiding ? '取消乘车' : '设为乘车',
+                  onPressed: () => widget.onToggleRide!(bus),
+                )
+              : null,
         ),
       );
   }
@@ -798,7 +853,9 @@ class _AmapRouteState extends State<AmapRoute>
                     markerId: amap.MarkerId(pin.id),
                     position: pin.point,
                     title: pin.label,
-                    zIndex: pin.type.isBus
+                    zIndex: pin.type.isRiding
+                        ? 8
+                        : pin.type.isBus
                         ? 6
                         : pin.type == _Pin.stop
                         ? 1

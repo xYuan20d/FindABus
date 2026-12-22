@@ -4,6 +4,40 @@ const _alerts = MethodChannel('cn.findabus/arrival');
 const _worker = MethodChannel('cn.findabus/arrival-worker');
 final _currentReminder = ValueNotifier<String?>(null);
 
+typedef LineReminder = ({String stopId, int order, bool alight});
+
+LineReminder? parseLineReminder(String cityId, String lineKey, String? raw) {
+  if (raw == null) return null;
+  try {
+    final data = jsonDecode(raw);
+    if (data is List &&
+        (data.length == 4 || (data.length == 6 && data[4] == 'alight')) &&
+        data[0] == cityId &&
+        data[1] == lineKey &&
+        data[2] is String &&
+        data[3] is int) {
+      return (
+        stopId: data[2] as String,
+        order: data[3] as int,
+        alight: data.length == 6,
+      );
+    }
+  } on FormatException {
+    // Ignore malformed reminder IDs.
+  }
+  return null;
+}
+
+void showLiveStatus(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (_) => const _LiveStatusSheet(),
+  );
+}
+
 /// Only use a prediction for the same stop and direction. Do not infer
 /// arrival by letting a stale countdown reach zero.
 Map<String, Object> arrivalSnapshot(
@@ -171,7 +205,7 @@ Future<void> arrivalWorker() async {
       try {
         final detail = await api.detail(city, line, targetOrder: order);
         snapshot = ride?.update(detail) ?? tracker.update(detail);
-      } on BusException {
+      } catch (_) {
         snapshot = {'state': 'offline', 'text': '网络暂不可用，正在重试'};
       }
       final keep = await _worker.invokeMethod<bool>('update', snapshot);
@@ -280,13 +314,7 @@ class _ArrivalBellState extends State<ArrivalBell> {
 
   void showStatus() {
     if (!mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => const _LiveStatusSheet(),
-    );
+    showLiveStatus(context);
   }
 
   @override
@@ -367,6 +395,14 @@ class _LiveStatusState extends State<_LiveStatusSheet>
   }
 
   String explanation(Map<String, dynamic> d) {
+    final base = _notificationExplanation(d);
+    if (d['unrestricted'] == false) {
+      return '$base\n当前应用受系统后台省电限制，锁屏或切后台久了可能被杀进程，建议点击下方按钮开启无限制后台运行。';
+    }
+    return base;
+  }
+
+  String _notificationExplanation(Map<String, dynamic> d) {
     if (d['notifications'] != true || d['channel'] == 0) {
       return '先在应用通知设置中允许通知，并打开“实时等车”。';
     }
@@ -445,12 +481,20 @@ class _LiveStatusState extends State<_LiveStatusSheet>
             item('通知格式符合要求', d['eligible']),
             item('系统允许提升', d['allowed']),
             item('本条通知已提升', d['promoted']),
+            item('后台运行不受限', d['unrestricted']),
             const Divider(height: 24),
             Text(
               explanation(d),
               style: theme.textTheme.bodyMedium!.copyWith(height: 1.55),
             ),
             const SizedBox(height: 14),
+            FilledButton.tonal(
+              onPressed: () => _alerts.invokeMethod<void>('battery'),
+              child: Text(
+                d['unrestricted'] == true ? '电池与后台设置' : '允许无限制后台运行',
+              ),
+            ),
+            const SizedBox(height: 8),
             FilledButton.tonal(
               onPressed: () => _alerts.invokeMethod<void>('settings'),
               child: const Text('实时更新设置'),

@@ -13,24 +13,29 @@ class RideSession extends ChangeNotifier {
   bool _disposed = false, _requesting = false, _visible = true;
   int _epoch = 0;
   bool sheetOpen = false;
-  bool get enabled =>
-      model.prefs.getBool('rideDetection') ??
-      model.prefs.getBool('autoLocate') ??
-      false;
+  bool get enabled => model.prefs.getBool('rideDetection') ?? true;
   bool get scanning => _gps != null;
   bool get supported => defaultTargetPlatform == TargetPlatform.android;
   String? problem;
   bool settings = false;
+  String? manualBusId;
+  bool get isManual => manualBusId != null;
   Vehicle? matched;
   DateTime? _lastVehicle;
   bool interrupted = false;
   LineDetail? detail;
   RideDestination? active;
-  String? get busId => active?.busId ?? matched?.id;
+  String? get busId => active?.busId ?? manualBusId ?? matched?.id;
   Vehicle? get current {
+    if (manualBusId != null) {
+      final live = detail?.vehicles
+          .where((v) => v.id == manualBusId && (v.syncSeconds ?? 0) <= 60)
+          .firstOrNull;
+      if (live != null) return live;
+    }
     final last = _lastVehicle;
     if (last == null ||
-        model.rideNow().difference(last) > const Duration(seconds: 25)) {
+        model.rideNow().difference(last) > const Duration(seconds: 30)) {
       return null;
     }
     return detail?.vehicles
@@ -39,7 +44,7 @@ class RideSession extends ChangeNotifier {
         matched;
   }
 
-  bool get aboard => active != null || matched != null;
+  bool get aboard => active != null || manualBusId != null || matched != null;
 
   void init() {
     if (!supported) return;
@@ -65,7 +70,9 @@ class RideSession extends ChangeNotifier {
     } on PlatformException {
       // Keep the last known service state until the next resume.
     }
-    if (!_disposed && active == null && enabled) start();
+    if (!_disposed && active == null && manualBusId == null && enabled) {
+      start();
+    }
   }
 
   void _readActive() {
@@ -98,7 +105,7 @@ class RideSession extends ChangeNotifier {
     _readActive();
     if (active != null) {
       _stopGps();
-    } else if (previous != null && enabled) {
+    } else if (previous != null && manualBusId == null && enabled) {
       start();
     }
     notifyListeners();
@@ -115,14 +122,40 @@ class RideSession extends ChangeNotifier {
     }
   }
 
-  void _stopGps() {
+  void _stopGps({bool clearManual = false}) {
     _epoch++;
     _gps?.cancel();
     _gps = null;
     detector.clear();
+    if (clearManual) manualBusId = null;
+    if (manualBusId == null) {
+      _lastVehicle = null;
+      interrupted = false;
+      matched = null;
+    }
+  }
+
+  void selectManual(Vehicle bus) {
+    if (!supported || _disposed || bus.id.isEmpty) return;
+    _stopGps();
+    manualBusId = bus.id;
+    matched = bus;
+    _lastVehicle = model.rideNow();
+    interrupted = false;
+    problem = null;
+    settings = false;
+    notifyListeners();
+  }
+
+  void clearManual() {
+    if (!supported || _disposed) return;
+    manualBusId = null;
+    matched = null;
     _lastVehicle = null;
     interrupted = false;
-    matched = null;
+    detector.clear();
+    if (active == null && enabled) start();
+    notifyListeners();
   }
 
   void disable() {
@@ -138,20 +171,28 @@ class RideSession extends ChangeNotifier {
         _disposed ||
         _requesting ||
         scanning ||
-        active != null) {
+        active != null ||
+        manualBusId != null) {
       return;
     }
     final source = model.location;
     if (source is! RideLocationProvider) return;
     _requesting = true;
     final epoch = _epoch;
-    problem = null;
-    settings = false;
+    if (request) {
+      problem = null;
+      settings = false;
+    }
     try {
       final stream = await (source as RideLocationProvider).watchRide(
         requestPermission: request,
       );
-      if (_disposed || (!request && epoch != _epoch) || active != null) return;
+      if (_disposed ||
+          (!request && epoch != _epoch) ||
+          active != null ||
+          manualBusId != null) {
+        return;
+      }
       if (request) model.prefs.setBool('rideDetection', true);
       if (!_visible) return;
       final token = ++_epoch;
@@ -173,8 +214,10 @@ class RideSession extends ChangeNotifier {
       );
     } catch (e) {
       if (_disposed) return;
-      problem = '请允许精确定位并开启系统定位服务';
-      settings = e is LocationIssue && e.settings;
+      if (request) {
+        problem = '请允许精确定位并开启系统定位服务';
+        settings = e is LocationIssue && e.settings;
+      }
     } finally {
       _requesting = false;
       if (!_disposed) notifyListeners();
@@ -184,13 +227,27 @@ class RideSession extends ChangeNotifier {
   void report(LineDetail next) {
     if (!supported || _disposed) return;
     if (line.key != next.line.key) {
-      _stopGps();
+      _stopGps(clearManual: true);
       line = next.line;
       _readActive();
       if (active == null && enabled) start();
     }
     detail = next;
     final now = model.rideNow();
+    if (manualBusId != null) {
+      final live = next.vehicles
+          .where((v) => v.id == manualBusId && (v.syncSeconds ?? 0) <= 60)
+          .firstOrNull;
+      if (live != null) {
+        matched = live;
+        _lastVehicle = now;
+        interrupted = false;
+      } else {
+        interrupted = true;
+      }
+      notifyListeners();
+      return;
+    }
     if (scanning) matched = detector.observe(next, now);
     interrupted = false;
     if (busId != null &&
@@ -203,11 +260,13 @@ class RideSession extends ChangeNotifier {
   }
 
   void failed() {
-    if (!supported || (!scanning && active == null)) return;
+    if (!supported || (!scanning && active == null && manualBusId == null)) {
+      return;
+    }
     // A failed refresh must not replace the stop picker under a user's finger.
     // Never transfer a confirmed journey to another vehicle.
     interrupted = true;
-    if (current == null && matched != null) {
+    if (manualBusId == null && current == null && matched != null) {
       matched = null;
       detector.clear();
     }
@@ -262,7 +321,7 @@ class RideSession extends ChangeNotifier {
     _disposed = true;
     _currentReminder.removeListener(_reminderChanged);
     if (supported) _alerts.setMethodCallHandler(null);
-    _stopGps();
+    _stopGps(clearManual: true);
     super.dispose();
   }
 }
@@ -307,13 +366,31 @@ class _RideSheetState extends State<_RideSheet> {
     }
   }
 
+  String _busSubtitle(Vehicle bus, Map<int?, String> stopNames) {
+    final name = stopNames[bus.order];
+    final where = name == null
+        ? '第 ${bus.order} 站附近'
+        : bus.atStop
+        ? '已到达 $name'
+        : '驶向 $name';
+    final time = bus.time.split(' ').last;
+    return [where, if (time.isNotEmpty) '$time 上报'].join('  ');
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: ride,
     builder: (context, _) {
       final bus = ride.current;
       final active = ride.active;
-      final stops = ride.detail?.stops ?? const <Stop>[];
+      final detail = ride.detail;
+      final stops = detail?.stops ?? const <Stop>[];
+      final stopNames = {for (final s in stops) s.order: s.name};
+      final fleet =
+          (detail?.vehicles ?? const <Vehicle>[])
+              .where((v) => v.id.isNotEmpty && v.order > 0)
+              .toList()
+            ..sort((a, b) => a.order.compareTo(b.order));
       final upcoming = bus == null
           ? <Stop>[]
           : stops.where((s) => canAlight(bus, s)).toList();
@@ -331,7 +408,7 @@ class _RideSheetState extends State<_RideSheet> {
               ? '正在获取精确位置'
               : ride.detector.nearby
               ? '正在比对移动轨迹'
-              : '正在查找同方向的车辆');
+              : '正在自动识别同方向车辆');
       final canPick = ride.aboard && bus != null;
       return SafeArea(
         top: false,
@@ -364,19 +441,73 @@ class _RideSheetState extends State<_RideSheet> {
                     ),
                   ),
                 const SizedBox(height: 6),
-                const Flexible(
-                  child: SingleChildScrollView(
-                    child: Text(
-                      '在此页或线路页停留，车辆开动后会自动识别。通常需要同行至少 30 秒、移动 120 米。识别后可选择下车站。\n\n仅在查看这条线路时使用精确定位，轨迹只在本机短暂比对。设好提醒后停止定位，切到后台也能查看到站进度。',
-                      style: TextStyle(height: 1.55),
-                    ),
+                Text(
+                  '自动识别需要乘车移动一段时间。若暂未识别到，可直接选择你乘坐的车辆，或在站点图左侧长按公交车图标设置。',
+                  style: context.fonts.bodySmall!.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                    height: 1.45,
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 12),
+                if (fleet.isNotEmpty) ...[
+                  Text(
+                    '手动选择当前乘坐车辆',
+                    style: context.fonts.titleSmall!.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: fleet.length,
+                      itemBuilder: (context, i) {
+                        final candidate = fleet[i];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: VehicleIcon(
+                            candidate.features.deck,
+                            size: 28,
+                          ),
+                          title: Text(
+                            candidate.features.labels.isEmpty
+                                ? '${candidate.features.deck.label}公交车'
+                                : candidate.features.labels.join(' · '),
+                          ),
+                          subtitle: Text(_busSubtitle(candidate, stopNames)),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: busy
+                              ? null
+                              : () {
+                                  ride.selectManual(candidate);
+                                  if (selection != null &&
+                                      !stops.any(
+                                        (s) =>
+                                            s.order == selection &&
+                                            canAlight(candidate, s),
+                                      )) {
+                                    setState(() => selection = null);
+                                  }
+                                },
+                        );
+                      },
+                    ),
+                  ),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      '当前方向暂无在线车辆',
+                      style: context.fonts.bodyMedium!.copyWith(
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
                 if (ride.scanning)
                   FilledButton.tonal(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('返回线路，继续识别'),
+                    child: const Text('返回线路，继续自动识别'),
                   )
                 else if (ride.settings)
                   FilledButton(
@@ -384,22 +515,44 @@ class _RideSheetState extends State<_RideSheet> {
                     child: const Text('打开定位设置'),
                   )
                 else
-                  FilledButton(
+                  FilledButton.tonal(
                     onPressed: busy
                         ? null
                         : () => run(() => ride.start(request: true)),
                     child: Text(ride.problem == null ? '开启自动识别' : '重新定位'),
                   ),
               ] else ...[
-                Text(
-                  active != null
-                      ? '下车站  ${target?.name ?? "站点已变更"}'
-                      : '已识别乘车，请选择下车站',
-                  style: context.fonts.titleMedium!.copyWith(
-                    color: context.colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        active != null
+                            ? '下车站  ${target?.name ?? "站点已变更"}'
+                            : ride.isManual
+                            ? '已选当前乘坐车辆，请选择下车站'
+                            : '已识别乘车，请选择下车站',
+                        style: context.fonts.titleMedium!.copyWith(
+                          color: ridingBusColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (active == null)
+                      TextButton(
+                        onPressed: busy ? null : ride.clearManual,
+                        child: Text(ride.isManual ? '重新选车' : '不是这辆'),
+                      ),
+                  ],
                 ),
+                if (bus != null) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    _busSubtitle(bus, stopNames),
+                    style: context.fonts.bodySmall!.copyWith(
+                      color: context.colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 if (ride.interrupted && canPick)
                   const Text('正在重新获取车辆位置，已保留所选站点'),
@@ -462,7 +615,7 @@ class _RideSheetState extends State<_RideSheet> {
                     child: const Text('取消下车提醒'),
                   ),
               ],
-              if (active == null && ride.enabled)
+              if (active == null && !ride.isManual && ride.enabled)
                 TextButton(
                   onPressed: busy
                       ? null

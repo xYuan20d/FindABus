@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -43,6 +44,19 @@ class MainActivity : FlutterActivity() {
                     stopService(Intent(this, ArrivalService::class.java))
                     result.success(null)
                 }
+                "battery" -> {
+                    val power = getSystemService(PowerManager::class.java)
+                    val pkg = android.net.Uri.parse("package:$packageName")
+                    val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg)
+                    val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    val app = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+                    if (!power.isIgnoringBatteryOptimizations(packageName)) {
+                        if (!tryOpen(request) && !tryOpen(list)) tryOpen(app)
+                    } else {
+                        if (!tryOpen(app)) tryOpen(list)
+                    }
+                    result.success(null)
+                }
                 "settings", "appSettings" -> {
                     val normal = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
@@ -68,6 +82,7 @@ class MainActivity : FlutterActivity() {
 
     private fun notificationStatus(): Map<String, Any?> {
         val manager = getSystemService(NotificationManager::class.java)
+        val power = getSystemService(PowerManager::class.java)
         val supported = Build.VERSION.SDK_INT >= 36
         val posted = manager.activeNotifications.firstOrNull {
             it.id == ArrivalService.LIVE_ID && it.packageName == packageName
@@ -87,7 +102,8 @@ class MainActivity : FlutterActivity() {
             "allowed" to if (supported) NotificationManagerCompat.from(this).canPostPromotedNotifications() else null,
             "promoted" to if (supported && posted != null) {
                 (posted.flags and Notification.FLAG_PROMOTED_ONGOING) != 0
-            } else null
+            } else null,
+            "unrestricted" to power.isIgnoringBatteryOptimizations(packageName)
         )
     }
 
@@ -105,6 +121,7 @@ class MainActivity : FlutterActivity() {
         try {
             val service = Intent(this, ArrivalService::class.java)
             args.forEach { (key, value) -> service.putExtra(key, value) }
+            service.putExtra("startedAt", System.currentTimeMillis())
             ContextCompat.startForegroundService(this, service)
             // The service has only been scheduled. Do not claim promotion
             // until we can read FLAG_PROMOTED_ONGOING on the posted record.

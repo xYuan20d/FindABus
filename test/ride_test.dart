@@ -68,7 +68,51 @@ void main() {
     expect(tick(d, 30, 150, [bus(180)])?.id, 'ride');
     expect(tick(d, 35, 150, [bus(180, stopped: true)])?.id, 'ride');
     expect(tick(d, 40, 150, [])?.id, 'ride');
-    expect(tick(d, 70, 450, []), isNull);
+    expect(tick(d, 75, 450, []), isNull);
+  });
+
+  test('真实车来了上报节奏：坐标停顿 10 秒跳变且滞后 12 秒可识别，后方 30 秒尾随车不误判', () {
+    final d = RideDetector();
+    Vehicle? matched;
+    // Simulate phone moving at 8 m/s; bus GPS jumps every 10s with 12s pipeline lag,
+    // while timeStr keeps ticking and syncTime stays 1..4 on frozen polls.
+    var reportedBusDist = 0.0;
+    for (int t = 0; t <= 48; t += 2) {
+      d.add(RideFix(point(t * 8.0), at(t), 18));
+      if (t % 4 == 0) {
+        if (t >= 12 && (t - 12) % 10 < 4) {
+          reportedBusDist = (t - 12) * 8.0;
+        }
+        final tickTime = '19:28:${t.toString().padLeft(2, '0')}';
+        matched = d.observe(
+          sample([
+            bus(
+              reportedBusDist,
+              id: 'real-bus',
+              order: 2,
+              lag: 2,
+              time: tickTime,
+            ),
+          ]),
+          at(t),
+        );
+      }
+    }
+    expect(matched?.id, 'real-bus');
+
+    // A trailing bus 32 seconds behind on the same road must NOT falsely match.
+    final trailing = RideDetector();
+    Vehicle? falseMatch;
+    for (int t = 0; t <= 60; t += 2) {
+      trailing.add(RideFix(point(t * 8.0), at(t), 10));
+      if (t % 4 == 0 && t >= 32) {
+        falseMatch = trailing.observe(
+          sample([bus((t - 32) * 8.0, id: 'trailing', order: 1, lag: 2)]),
+          at(t),
+        );
+      }
+    }
+    expect(falseMatch, isNull);
   });
 
   test('车辆坐标延迟成批到达时，匹配同一时间窗口内的同行轨迹', () {
@@ -360,10 +404,9 @@ void main() {
     await t.pumpAndSettle();
     await enter(t, '78A');
     await tap(t, find.text('78A路'));
-    expect(source.fixes.hasListener, isFalse);
-    await tap(t, find.text('下车提醒'));
-    await tap(t, find.text('开启自动识别'));
+    // Auto-identification starts silently when location permission is available.
     expect(source.fixes.hasListener, isTrue);
+    await tap(t, find.text('识别乘车中'));
     for (int sec = 0; sec <= 36; sec += 6) {
       time = at(sec);
       source.fixes.add(RideFix(point(sec * 6), time, 6));
@@ -386,6 +429,13 @@ void main() {
     expect(payload!.containsKey('lat'), isFalse);
     expect(find.text('天河北公交总站 下车'), findsOneWidget);
     expect(find.text('提醒中'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('stop-reminder-3')),
+        matching: find.text('下车'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('1.38公里'), findsWidgets);
     expect(find.text('2站'), findsWidgets);
     await tap(t, find.byType(BackButton));
@@ -397,13 +447,94 @@ void main() {
     expect(payload!['order'], 2);
     expect(payload!['rideVehicle'], 'ride');
     expect(find.text('天慧路北 下车'), findsOneWidget);
+    expect(find.byKey(const ValueKey('stop-reminder-3')), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('stop-reminder-2')),
+        matching: find.text('下车'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('下一站'), findsWidgets);
     expect(source.fixes.hasListener, isFalse);
     await tap(t, find.text('提醒中'));
     await tap(t, find.text('取消下车提醒'));
     expect(active, isNull);
+    expect(find.byKey(const ValueKey('stop-reminder-2')), findsNothing);
     expect(find.text('提醒中'), findsNothing);
     await t.pumpWidget(const SizedBox());
     expect(source.fixes.hasListener, isFalse);
+  });
+
+  testWidgets('未识别时可手动选车并停止自动识别，站点图长按公交车也可设为当前乘车', (t) async {
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    const channel = MethodChannel('cn.findabus/arrival');
+    final messenger = t.binding.defaultBinaryMessenger;
+    String? active;
+    Map? payload;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'current') return active;
+      if (call.method == 'start') {
+        active = call.arguments['id'];
+        payload = jsonDecode(call.arguments['payload']);
+        return 'started';
+      }
+      if (call.method == 'stop') {
+        active = null;
+        return null;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    SharedPreferences.setMockInitialValues({});
+    final api = FakeApi()
+      ..extraVehicles = [
+        bus(0, id: 'manual-bus', order: 2, eta: 180, meters: 800),
+      ];
+    final source = _Location();
+    addTearDown(source.fixes.close);
+    final model = TransitModel(
+      api,
+      await SharedPreferences.getInstance(),
+      cities,
+      location: source,
+      rideNow: () => base,
+    );
+    await t.pumpWidget(TransitApp(model: model));
+    await t.pumpAndSettle();
+    await enter(t, '78A');
+    await tap(t, find.text('78A路'));
+    expect(source.fixes.hasListener, isTrue);
+
+    // 1. Long-press the bus painted on the left lane at stop 2 (天慧路北).
+    final rowY = t.getCenter(find.text('天慧路北')).dy;
+    final listLeft = t
+        .getTopLeft(find.byKey(const ValueKey('station-scrollbar')))
+        .dx;
+    await t.longPressAt(Offset(listLeft + 44, rowY));
+    await t.pumpAndSettle();
+    expect(source.fixes.hasListener, isFalse);
+    expect(find.text('已乘车'), findsOneWidget);
+
+    // Tap upcoming stop 3 (天河北公交总站) and subscribe directly via bell button.
+    await tap(t, find.text('天河北公交总站'));
+    expect(find.text('天河北公交总站 下车'), findsOneWidget);
+    await tap(t, find.byTooltip('开启下车提醒'));
+    expect(payload!['rideVehicle'], 'manual-bus');
+    expect(payload!['order'], 3);
+    expect(find.text('提醒中'), findsOneWidget);
+
+    // 2. Cancel reminder, clear manual selection, then pick manually inside sheet.
+    await tap(t, find.text('提醒中'));
+    await tap(t, find.text('取消下车提醒'));
+    await tap(t, find.text('已乘车'));
+    await tap(t, find.text('重新选车'));
+    expect(find.text('手动选择当前乘坐车辆'), findsOneWidget);
+    await tap(t, find.textContaining('驶向 天慧路北'));
+    expect(source.fixes.hasListener, isFalse);
+    expect(find.text('已选当前乘坐车辆，请选择下车站'), findsOneWidget);
   });
 }

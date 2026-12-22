@@ -2,6 +2,7 @@ import 'package:chelaile/chelaile.dart';
 import 'package:flutter/material.dart';
 
 const doubleDeckColor = Color(0xff6943bb);
+const ridingBusColor = Color(0xff008969);
 
 /// Only homogeneous clusters get a deck-specific silhouette.
 VehicleDeck sharedDeck(Iterable<VehicleDeck> decks) {
@@ -10,7 +11,13 @@ VehicleDeck sharedDeck(Iterable<VehicleDeck> decks) {
 }
 
 /// Draw around (0,0) so the rail, vehicle, and direction notch share an axis.
-void paintVehicleBody(Canvas c, VehicleDeck deck, Color blue, Color border) {
+void paintVehicleBody(
+  Canvas c,
+  VehicleDeck deck,
+  Color blue,
+  Color border, {
+  bool riding = false,
+}) {
   final two = deck == VehicleDeck.doubleDeck;
   final top = two ? -14.0 : -12.0;
   final shape = RRect.fromRectAndRadius(
@@ -18,8 +25,21 @@ void paintVehicleBody(Canvas c, VehicleDeck deck, Color blue, Color border) {
     const Radius.circular(6.5),
   );
   final paint = Paint();
+  if (riding) {
+    c.drawRRect(
+      shape.inflate(4.2),
+      paint..color = ridingBusColor.withValues(alpha: .32),
+    );
+  }
   c.drawRRect(shape.inflate(1.75), paint..color = border);
-  c.drawRRect(shape, paint..color = two ? doubleDeckColor : blue);
+  c.drawRRect(
+    shape,
+    paint..color = riding
+        ? ridingBusColor
+        : two
+        ? doubleDeckColor
+        : blue,
+  );
   void window(
     double y,
     double height, {
@@ -59,6 +79,23 @@ void paintVehicleBody(Canvas c, VehicleDeck deck, Color blue, Color border) {
       ..strokeJoin = StrokeJoin.round
       ..strokeWidth = 1.65,
   );
+  if (riding) {
+    const badge = Offset(-9.5, -10.5);
+    c.drawCircle(
+      badge,
+      4.8,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..color = Colors.white,
+    );
+    c.drawCircle(
+      badge,
+      3.5,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..color = const Color(0xffffb300),
+    );
+  }
 }
 
 class VehicleIcon extends StatelessWidget {
@@ -67,20 +104,23 @@ class VehicleIcon extends StatelessWidget {
     super.key,
     this.size = 32,
     this.compact = false,
+    this.riding = false,
   });
   final VehicleDeck deck;
   final double size;
   final bool compact;
+  final bool riding;
   @override
   Widget build(BuildContext context) => SizedBox.square(
     dimension: size,
-    child: CustomPaint(painter: _VehiclePainter(deck, compact)),
+    child: CustomPaint(painter: _VehiclePainter(deck, compact, riding)),
   );
 }
 
 class _VehiclePainter extends CustomPainter {
-  const _VehiclePainter(this.deck, this.compact);
+  const _VehiclePainter(this.deck, this.compact, this.riding);
   final bool compact;
+  final bool riding;
   final VehicleDeck deck;
   @override
   void paint(Canvas canvas, Size size) {
@@ -92,11 +132,12 @@ class _VehiclePainter extends CustomPainter {
       deck,
       compact ? const Color(0xff135bea) : const Color(0xff2058dc),
       compact ? Colors.transparent : Colors.white,
+      riding: riding,
     );
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_VehiclePainter old) =>
-      deck != old.deck || compact != old.compact;
+      deck != old.deck || compact != old.compact || riding != old.riding;
 }

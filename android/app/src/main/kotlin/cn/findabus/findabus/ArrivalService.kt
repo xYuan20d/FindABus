@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 import io.flutter.FlutterInjector
@@ -39,9 +40,11 @@ class ArrivalService : Service() {
             private set
     }
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
     private val handler = Handler(Looper.getMainLooper())
     private var engine: FlutterEngine? = null
     private var bridge: MethodChannel? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var line = ""
     private var progress: Int? = null
     private var station = ""
@@ -78,6 +81,13 @@ class ArrivalService : Service() {
         val ticket = generation
         val payload = intent.getStringExtra("payload")!!
         riding = org.json.JSONObject(payload).has("rideVehicle")
+        val maxDuration = if (riding) 3L * 60 * 60 * 1000 else MAX_WAIT
+        val startedAt = intent.getLongExtra("startedAt", System.currentTimeMillis())
+        val remaining = maxDuration - (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+        if (remaining <= 0L) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         station = intent.getStringExtra("station").orEmpty()
         line = intent.getStringExtra("label").orEmpty()
         val destination = intent.getStringExtra("destination")
@@ -87,11 +97,15 @@ class ArrivalService : Service() {
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(LIVE_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else startForeground(LIVE_ID, first)
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "findabus:arrival").apply {
+            setReferenceCounted(false)
+            acquire(remaining + 60_000L)
+        }
         active = intent.getStringExtra("id")
         observer?.invokeMethod("changed", active)
         handler.postDelayed({
             finish("提醒结束", if (riding) "本次乘车提醒已满 3 小时" else "本次等车已满 45 分钟")
-        }, if (riding) 3L * 60 * 60 * 1000 else MAX_WAIT)
+        }, remaining)
         try {
             // This engine runs only the existing Dart bus client. In particular,
             // it does not register plugins, create a map or start a Flutter UI.
@@ -113,7 +127,7 @@ class ArrivalService : Service() {
         } catch (_: RuntimeException) {
             finish("启动失败", "请重新开启等车提醒")
         }
-        return START_NOT_STICKY
+        return START_REDELIVER_INTENT
     }
 
     private fun update(data: Map<*, *>): Boolean {
@@ -136,7 +150,8 @@ class ArrivalService : Service() {
             "lost" -> return finish("信号中断", if (riding) "无法跟踪所乘车辆，请留意站名" else message.orEmpty())
         }
         offline = if (state == "offline") offline + 1 else 0
-        if (offline >= 5) return finish("网络异常", "连续无法获取车辆位置")
+        val maxOffline = if (riding) 15 else 10
+        if (offline >= maxOffline) return finish("网络异常", "连续无法获取车辆位置")
         // Put the actionable part first even on launchers that only show the title.
         val headline = when (state) {
             "near" -> if (riding) "准备下车" else "即将到站"
@@ -231,6 +246,8 @@ class ArrivalService : Service() {
     private fun releaseWorker() {
         generation++
         handler.removeCallbacksAndMessages(null)
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
         bridge?.setMethodCallHandler(null)
         bridge = null
         engine?.destroy()

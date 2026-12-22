@@ -74,7 +74,16 @@ class _VehicleList extends StatefulWidget {
   final LineDetail detail;
   final int? order;
   final ValueNotifier<DateTime> clock;
-  const _VehicleList(this.model, this.detail, this.order, this.clock);
+  final String? ridingBusId;
+  final ValueChanged<Vehicle>? onSelectRide;
+  const _VehicleList(
+    this.model,
+    this.detail,
+    this.order,
+    this.clock, {
+    this.ridingBusId,
+    this.onSelectRide,
+  });
   @override
   State<_VehicleList> createState() => _VehicleListState();
 }
@@ -142,11 +151,22 @@ class _VehicleListState extends State<_VehicleList> {
               for (final bus in vehicles)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: VehicleIcon(bus.features.deck, size: 38),
+                  leading: VehicleIcon(
+                    bus.features.deck,
+                    size: 38,
+                    riding:
+                        widget.ridingBusId != null &&
+                        bus.id == widget.ridingBusId,
+                  ),
                   title: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(names[bus.order] ?? '站序 ${bus.order}'),
+                      Text(
+                        widget.ridingBusId != null &&
+                                bus.id == widget.ridingBusId
+                            ? '${names[bus.order] ?? "站序 ${bus.order}"}  · 当前乘坐'
+                            : names[bus.order] ?? '站序 ${bus.order}',
+                      ),
                       if (bus.features.labels.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 5, bottom: 3),
@@ -166,6 +186,13 @@ class _VehicleListState extends State<_VehicleList> {
                       : bus.seconds == null && bus.meters == null
                       ? Text(bus.order > widget.order! ? '已过站' : '暂无到站预测')
                       : _Arrival(bus, widget.clock, updated!),
+                  onTap:
+                      widget.onSelectRide != null && bus.id.isNotEmpty
+                      ? () {
+                          Navigator.pop(context);
+                          widget.onSelectRide!(bus);
+                        }
+                      : null,
                 ),
             ],
           );
