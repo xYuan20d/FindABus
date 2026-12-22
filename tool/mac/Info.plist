@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocationUsageDescription</key>
+  <string>使用当前位置查询附近公交站，自动选择最近的上车站。</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>使用当前位置查询附近公交站，自动选择最近的上车站。</string>
+  <key>CFBundleName</key><string>随行公交</string>
+  <key>CFBundleDisplayName</key><string>随行公交</string>
+  <key>CFBundleExecutable</key><string>FindABus</string>
+  <key>CFBundleIdentifier</key><string>cn.findabus.preview</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.5.0</string>
+  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+</dict>
+</plist>
