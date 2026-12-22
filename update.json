@@ -1,0 +1,15 @@
+{
+  "versionName": "1.11.0",
+  "versionCode": 17,
+  "title": "随行公交有新版本",
+  "changelog": [
+    "打开应用时自动检查新版本，可直接查看更新内容并下载。",
+    "选择不再显示后，仍可从首页右上角重新打开本次更新。",
+    "安装前校验文件完整性、应用签名和版本。"
+  ],
+  "forceUpdate": false,
+  "commit": "170f7c941197888107d001292416a311b3daa5fa",
+  "size": 76305808,
+  "sha256": "2c6d69656d9efd795c5c36cc959244a706346b020af473e671bbdb90730b7efa",
+  "signature": "NAx3B2iB86eBOkQKObZ+jfEcEnGAg+jQ+pfh9pqPtWWucf1KSdEwR860892bncY+pt/x6ZddbBHhTARnz5aYQ8/zJQJ0UavD9ah1TnCFWffVHnxYPkdUVhPZ6hyOMyDtkY9nF9el7GY42f8WfyZYorwDRzQgZtRpW51eQLqU3ZoROzldSNXHefu2enaSQuTFb8ShkLwxxqg7BxBrMR4DnJT693k1CSwKldJXbvx1KfrVUUK8JTtcnaSSXhNR9z778+a1xGqILiD8VvujUQLomrpv7E44U/FEbCiQ+kTwxDF6tqI6pKYtPdsFp0oKrSWhPfjsN2hGCYaT+xXLFHpt5g=="
+}
